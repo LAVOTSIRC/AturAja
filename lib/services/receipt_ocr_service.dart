@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:firebase_ai/firebase_ai.dart';
+import 'package:firebase_app_check/firebase_app_check.dart';
 import 'package:flutter/foundation.dart';
 import 'package:google_mlkit_text_recognition/google_mlkit_text_recognition.dart';
 
@@ -15,9 +16,12 @@ class ReceiptOcrResult {
   final List<ReceiptItem> items;
   final String rawText;
 
-  /// true jika struk dibaca oleh parser lokal karena Gemini/App Check tidak
-  /// tersedia. Pengguna perlu melihat kembali hasilnya sebelum menyimpan.
+  /// true jika struk dibaca oleh parser lokal karena Gemini tidak
+  /// tersedia atau gagal mengembalikan rincian item.
   final bool usedLocalFallback;
+
+  /// Penjelasan singkat mengapa parser lokal digunakan (ditampilkan di banner).
+  final String? fallbackReason;
 
   const ReceiptOcrResult({
     required this.merchant,
@@ -26,7 +30,18 @@ class ReceiptOcrResult {
     this.items = const <ReceiptItem>[],
     required this.rawText,
     this.usedLocalFallback = false,
+    this.fallbackReason,
   });
+
+  ReceiptOcrResult withFallbackReason(String? reason) => ReceiptOcrResult(
+    merchant: merchant,
+    total: total,
+    date: date,
+    items: items,
+    rawText: rawText,
+    usedLocalFallback: usedLocalFallback,
+    fallbackReason: reason,
+  );
 
   /// Mengembalikan true jika gambar mengandung informasi keuangan/struk yang
   /// valid (terdapat nominal total atau daftar item belanja bernominal).
@@ -193,6 +208,13 @@ class ReceiptOcrService {
       'Contoh: susu ? food, sabun ? belanja, parkir ? transport. '
       'Gunakan harga akhir untuk seluruh kuantitas pada satu baris, bukan harga satuan. '
       'Jangan masukkan uang tunai, kembalian, subtotal, atau total sebagai item. '
+      'ABAIKAN sepenuhnya kalimat footer/ucapan/info toko seperti '
+      '"terima kasih", "terimakasih sudah berbelanja", "thank you", '
+      '"selamat datang", "anda hemat", "poin", "member", "kasir", "NPWP", '
+      '"call center", nomor telepon, alamat, atau metode pembayaran '
+      '(QRIS, Tunai, Debit, Kredit, Transfer). Jika kalimat tersebut berdekatan '
+      'dengan angka total belanja, JANGAN pernah menggabungkannya menjadi item '
+      'agar total tidak terhitung ganda (double). '
       'Keluarkan diskon terpisah hanya jika belum tercermin pada harga akhir baris.\n'
       '6. PENTING: Jangan kembalikan items kosong jika ada daftar produk di teks.\n'
       '7. Toleran terhadap kesalahan OCR: angka "0" bisa terbaca "O", '
@@ -246,7 +268,7 @@ class ReceiptOcrService {
       final RecognizedText result = await _textRecognizer.processImage(
         inputImage,
       );
-      text = result.text;
+      text = _reconstructReceiptLines(result);
     } on ReceiptOcrException {
       rethrow;
     } catch (error) {
@@ -282,7 +304,12 @@ class ReceiptOcrService {
 
     final ReceiptOcrResult localResult = parseLocally(ocrText);
     final FirebaseAI? firebaseAI = _firebaseAI;
-    if (firebaseAI == null) return localResult;
+    if (firebaseAI == null) {
+      return localResult.withFallbackReason(
+        'Layanan Gemini belum siap, struk dibaca dengan parser lokal. '
+        'Periksa kembali daftar item dan nominal sebelum menyimpan.',
+      );
+    }
 
     final List<String> modelsToTry = <String>[
       _preferredModelName,
@@ -302,6 +329,8 @@ class ReceiptOcrService {
 
     FirebaseAIException? lastFirebaseError;
     Object? lastError;
+    bool retriedAppCheck = false;
+    bool retriedTimeout = false;
 
     attempts:
     for (final String modelName in modelsToTry) {
@@ -335,12 +364,21 @@ class ReceiptOcrService {
             final ReceiptOcrResult? result = _tryParseResponse(response.text);
             if (result != null) {
               return result.items.isEmpty && localResult.items.isNotEmpty
-                  ? localResult
+                  ? localResult.withFallbackReason(
+                      'AI tidak mendeteksi rincian item, sehingga struk '
+                      'dibaca dengan parser lokal. Periksa kembali daftar '
+                      'item dan nominal sebelum menyimpan.',
+                    )
                   : result;
             }
             break;
           } on TimeoutException catch (error) {
             lastError = error;
+            if (!retriedTimeout && attempt < _maxAttempts) {
+              retriedTimeout = true;
+              await Future<void>.delayed(const Duration(milliseconds: 800));
+              continue;
+            }
             break attempts;
           } on FirebaseAIException catch (error) {
             lastFirebaseError = error;
@@ -349,12 +387,35 @@ class ReceiptOcrService {
                 '[ReceiptOcrService] FirebaseAIException ($modelName): ${error.message}',
               );
             }
-            if (appCheckMessage(error.message) != null) break attempts;
+            if (appCheckMessage(error.message) != null) {
+              if (!retriedAppCheck && attempt < _maxAttempts) {
+                retriedAppCheck = true;
+                final bool isRateLimited = error.message
+                    .toLowerCase()
+                    .contains('too many attempts');
+                await Future<void>.delayed(const Duration(milliseconds: 1200));
+                await _tryRefreshAppCheckToken(forceRefresh: !isRateLimited);
+                continue;
+              }
+              break attempts;
+            }
             if (!_isTransient(error)) break;
             await Future<void>.delayed(const Duration(milliseconds: 800));
           } catch (error) {
             lastError = error;
-            if (appCheckMessage(error.toString()) != null) break attempts;
+            final String errText = error.toString();
+            if (appCheckMessage(errText) != null) {
+              if (!retriedAppCheck && attempt < _maxAttempts) {
+                retriedAppCheck = true;
+                final bool isRateLimited = errText.toLowerCase().contains(
+                  'too many attempts',
+                );
+                await Future<void>.delayed(const Duration(milliseconds: 1200));
+                await _tryRefreshAppCheckToken(forceRefresh: !isRateLimited);
+                continue;
+              }
+              break attempts;
+            }
             if (kDebugMode) {
               debugPrint('[ReceiptOcrService] Error ($modelName): $error');
             }
@@ -365,7 +426,12 @@ class ReceiptOcrService {
     }
 
     if (localResult.hasFinancialInfo) {
-      return localResult;
+      return localResult.withFallbackReason(
+        _buildFallbackReason(
+          lastFirebaseError: lastFirebaseError,
+          lastError: lastError,
+        ),
+      );
     }
 
     final String? checkMessage = appCheckMessage(
@@ -441,6 +507,76 @@ class ReceiptOcrService {
     return result.hasFinancialInfo ? result : null;
   }
 
+  static final RegExp _summaryLine = RegExp(
+    r'^(?:sub\s*total|total|jumlah|grand\s+total|tunai|bayar|pembayaran|kembalian|kembali|change|cash|qris|debit|kredit|credit|transfer|edc|non\s*tunai)\b',
+    caseSensitive: false,
+  );
+
+  static final RegExp _nonItemLine = RegExp(
+    r'\b(?:'
+    r'terima\s*kasih|thank\s*you|thanks|selamat\s*(?:datang|berbelanja|menikmati)|'
+    r'sampai\s*jumpa|anda\s*hemat|total\s*(?:hemat|item|qty|belanja|bayar|tagihan|akhir)|'
+    r'jml\s*item|jumlah\s*(?:item|bayar|tagihan)|'
+    r'poin|point|member|kasir|cashier|npwp|telp|tlp|call\s*center|layanan\s*konsumen|'
+    r'struk\s*ini|barang\s*yang\s*sudah|tidak\s*dapat\s*ditukar|'
+    r'ppn\s*included|harga\s*termasuk|dpp|gopay|ovo|dana|shopeepay|'
+    r'kartu\s*(?:debit|kredit)|kembalian|uang\s*kembali'
+    r')\b|https?://|www\.',
+    caseSensitive: false,
+  );
+
+  /// Menggabungkan ulang baris teks ML Kit berdasarkan posisi vertikal (Y)
+  /// dan mengurutkan dari kiri ke kanan (X), sehingga struk dua kolom
+  /// (nama item di kiri, harga di kanan) tetap berada pada baris yang sama.
+  static String _reconstructReceiptLines(RecognizedText recognized) {
+    final List<TextLine> allLines = <TextLine>[
+      for (final TextBlock block in recognized.blocks) ...block.lines,
+    ];
+    if (allLines.isEmpty) return recognized.text;
+
+    allLines.sort(
+      (TextLine a, TextLine b) =>
+          a.boundingBox.center.dy.compareTo(b.boundingBox.center.dy),
+    );
+
+    final List<List<TextLine>> rows = <List<TextLine>>[];
+    for (final TextLine line in allLines) {
+      if (line.text.trim().isEmpty) continue;
+      if (rows.isEmpty) {
+        rows.add(<TextLine>[line]);
+        continue;
+      }
+      final List<TextLine> currentRow = rows.last;
+      final double rowCenterY =
+          currentRow
+              .map((TextLine l) => l.boundingBox.center.dy)
+              .reduce((double a, double b) => a + b) /
+          currentRow.length;
+      final double rowHeight = currentRow
+          .map((TextLine l) => l.boundingBox.height)
+          .reduce((double a, double b) => a > b ? a : b);
+      final double lineHeight = line.boundingBox.height;
+      final double maxHeight = rowHeight > lineHeight ? rowHeight : lineHeight;
+      final double tolerance = maxHeight > 0 ? maxHeight * 0.6 : 12.0;
+
+      if ((line.boundingBox.center.dy - rowCenterY).abs() <= tolerance) {
+        currentRow.add(line);
+      } else {
+        rows.add(<TextLine>[line]);
+      }
+    }
+
+    final List<String> reconstructed = <String>[];
+    for (final List<TextLine> row in rows) {
+      row.sort(
+        (TextLine a, TextLine b) =>
+            a.boundingBox.left.compareTo(b.boundingBox.left),
+      );
+      reconstructed.add(row.map((TextLine l) => l.text.trim()).join('  '));
+    }
+    return reconstructed.join('\n');
+  }
+
   static bool _isDiscount(String label) => RegExp(
     r'^(?:diskon|discount|potongan|voucher|promo)\b',
     caseSensitive: false,
@@ -453,7 +589,12 @@ class ReceiptOcrService {
       if (item is! Map) continue;
       final String? name = _str(item['name']);
       final int? amount = _int(item['amount']);
-      if (name != null && name.isNotEmpty && amount != null && amount > 0) {
+      if (name != null &&
+          name.isNotEmpty &&
+          amount != null &&
+          amount > 0 &&
+          !_summaryLine.hasMatch(name) &&
+          !_nonItemLine.hasMatch(name)) {
         final bool isCharge = item['is_charge'] == true;
         final bool isDiscount =
             item['is_discount'] == true || _isDiscount(name);
@@ -510,6 +651,43 @@ class ReceiptOcrService {
       return int.tryParse(digits);
     }
     return null;
+  }
+
+  static Future<void> _tryRefreshAppCheckToken({
+    required bool forceRefresh,
+  }) async {
+    try {
+      await FirebaseAppCheck.instance.getToken(forceRefresh);
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint('[ReceiptOcrService] Refresh App Check token gagal: $error');
+      }
+    }
+  }
+
+  String _buildFallbackReason({
+    required FirebaseAIException? lastFirebaseError,
+    required Object? lastError,
+  }) {
+    final String rawError =
+        lastError?.toString() ?? lastFirebaseError?.message ?? '';
+    if (appCheckMessage(rawError) != null) {
+      return 'Verifikasi Firebase App Check gagal saat menghubungi Gemini, '
+          'struk dibaca dengan parser lokal. Periksa kembali daftar item '
+          'dan nominal sebelum menyimpan.';
+    }
+    if (lastError is TimeoutException) {
+      return 'Koneksi ke Gemini melebihi batas waktu, struk dibaca dengan '
+          'parser lokal. Periksa kembali daftar item dan nominal sebelum '
+          'menyimpan.';
+    }
+    if (lastFirebaseError != null && _isTransient(lastFirebaseError)) {
+      return 'Server Gemini sedang sibuk, struk dibaca dengan parser lokal. '
+          'Periksa kembali daftar item dan nominal sebelum menyimpan.';
+    }
+    return 'Gemini tidak dapat dihubungi saat ini, struk dibaca dengan '
+        'parser lokal. Periksa kembali daftar item dan nominal sebelum '
+        'menyimpan.';
   }
 
   /// Pesan khusus untuk kegagalan App Check/Check attestation.
@@ -569,10 +747,6 @@ class ReceiptOcrService {
       if (total != null) break;
     }
 
-    final RegExp summaryLine = RegExp(
-      r'^(?:sub\s*total|total|jumlah|grand\s+total|tunai|bayar|kembalian|change|cash|qris|debit)\b',
-      caseSensitive: false,
-    );
     const List<String> chargeWords = <String>[
       'ppn',
       'pajak',
@@ -598,7 +772,8 @@ class ReceiptOcrService {
     String? pendingName;
     final List<ReceiptItem> items = <ReceiptItem>[];
     for (final String line in lines) {
-      if (summaryLine.hasMatch(line) ||
+      if (_summaryLine.hasMatch(line) ||
+          _nonItemLine.hasMatch(line) ||
           RegExp(r'\d{1,2}[/.\-]\d{1,2}[/.\-]\d{2,4}').hasMatch(line) ||
           RegExp(r'\d{9,}').hasMatch(line)) {
         pendingName = null;
@@ -618,7 +793,12 @@ class ReceiptOcrService {
           quantityLine.hasMatch(line) || inlineName.isEmpty;
       final String? name = separatePrice ? pendingName : inlineName;
       pendingName = null;
-      if (name == null || !RegExp(r'[A-Za-z]').hasMatch(name)) continue;
+      if (name == null ||
+          !RegExp(r'[A-Za-z]').hasMatch(name) ||
+          _summaryLine.hasMatch(name) ||
+          _nonItemLine.hasMatch(name)) {
+        continue;
+      }
       final String lower = name.toLowerCase();
       items.add(
         ReceiptItem(
