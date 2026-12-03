@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:ui' show Offset;
 
 import 'package:camera/camera.dart';
 import 'package:flutter/foundation.dart';
@@ -52,7 +53,7 @@ class ReceiptCamera {
       );
       final CameraController controller = CameraController(
         description,
-        ResolutionPreset.high,
+        ResolutionPreset.veryHigh,
         enableAudio: false,
       );
 
@@ -64,6 +65,17 @@ class ReceiptCamera {
           'Kamera tidak dapat diinisialisasi (${error.code}). '
           'Pastikan tidak ada aplikasi lain yang sedang memakai kamera.',
         );
+      }
+
+      try {
+        await controller.setFocusMode(FocusMode.auto);
+      } catch (_) {
+        // Beberapa perangkat/emulator tidak mendukung pengaturan focus mode.
+      }
+      try {
+        await controller.setFlashMode(FlashMode.off);
+      } catch (_) {
+        // Beberapa perangkat/emulator tidak memiliki flash.
       }
 
       return controller;
@@ -101,6 +113,33 @@ class ReceiptCamera {
       throw ReceiptCameraException(
         'Gagal mengambil foto (${error.code}). Coba lagi.',
       );
+    }
+  }
+
+  static Future<bool> setFlash(CameraController? controller, bool on) async {
+    if (controller == null || !controller.value.isInitialized) return false;
+    try {
+      await controller.setFlashMode(on ? FlashMode.torch : FlashMode.off);
+      return on;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  static Future<void> focusAt(
+    CameraController? controller,
+    Offset normalizedPoint,
+  ) async {
+    if (controller == null || !controller.value.isInitialized) return;
+    final Offset clamped = Offset(
+      normalizedPoint.dx.clamp(0.0, 1.0),
+      normalizedPoint.dy.clamp(0.0, 1.0),
+    );
+    try {
+      await controller.setFocusPoint(clamped);
+      await controller.setExposurePoint(clamped);
+    } catch (_) {
+      // Abaikan jika perangkat tidak mendukung tap-to-focus.
     }
   }
 

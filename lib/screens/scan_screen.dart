@@ -83,6 +83,7 @@ class _ScanScreenState extends State<ScanScreen>
   ReceiptOcrResult? _ocrResult;
   CameraController? _cameraController;
   int _cameraSession = 0;
+  bool _isFlashOn = false;
 
   final List<_EditableItem> _editableItems = [];
   String? _processingStatus;
@@ -196,10 +197,12 @@ class _ScanScreenState extends State<ScanScreen>
       setState(() {
         _cameraController = null;
         _isCameraInitializing = false;
+        _isFlashOn = false;
       });
     } else {
       _cameraController = null;
       _isCameraInitializing = false;
+      _isFlashOn = false;
     }
 
     try {
@@ -622,8 +625,9 @@ class _ScanScreenState extends State<ScanScreen>
           const SizedBox(width: AppSpacing.xs),
           Expanded(
             child: Text(
-              'Gemini/App Check tidak tersedia, struk dibaca dengan parser '
-              'lokal. Periksa kembali daftar item dan nominal sebelum menyimpan.',
+              _ocrResult?.fallbackReason ??
+                  'Gemini sedang tidak tersedia, struk dibaca dengan parser '
+                      'lokal. Periksa kembali daftar item dan nominal sebelum menyimpan.',
               style: AppTypography.caption(c.blue),
             ),
           ),
@@ -975,6 +979,27 @@ class _ScanScreenState extends State<ScanScreen>
     );
   }
 
+  Future<void> _toggleFlash() async {
+    final CameraController? controller = _cameraController;
+    if (controller == null) return;
+    final bool next = !_isFlashOn;
+    final bool actual = await ReceiptCamera.setFlash(controller, next);
+    if (!mounted) return;
+    setState(() => _isFlashOn = actual);
+  }
+
+  void _handleTapToFocus(TapDownDetails details, Size viewport) {
+    final CameraController? controller = _cameraController;
+    if (controller == null || viewport.width <= 0 || viewport.height <= 0) {
+      return;
+    }
+    final Offset normalized = Offset(
+      details.localPosition.dx / viewport.width,
+      details.localPosition.dy / viewport.height,
+    );
+    unawaited(ReceiptCamera.focusAt(controller, normalized));
+  }
+
   Widget _buildCameraPreview(AppColors c) {
     final CameraController? controller = _cameraController;
     if (controller == null || !controller.value.isInitialized) {
@@ -1019,10 +1044,15 @@ class _ScanScreenState extends State<ScanScreen>
             ? previewAspect / viewportAspect
             : viewportAspect / previewAspect;
 
-        return ClipRect(
-          child: Transform.scale(
-            scale: scale,
-            child: Center(child: CameraPreview(controller)),
+        return GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTapDown: (TapDownDetails details) =>
+              _handleTapToFocus(details, viewport),
+          child: ClipRect(
+            child: Transform.scale(
+              scale: scale,
+              child: Center(child: CameraPreview(controller)),
+            ),
           ),
         );
       },
@@ -1095,6 +1125,34 @@ class _ScanScreenState extends State<ScanScreen>
                 const SizedBox(width: AppSpacing.sm),
                 Text('Scan Struk', style: AppTypography.title(Colors.white)),
                 const Spacer(),
+                if (_cameraController != null) ...[
+                  PressableScale(
+                    onTap: _toggleFlash,
+                    semanticLabel: _isFlashOn ? 'Matikan flash' : 'Nyalakan flash',
+                    tooltip: _isFlashOn ? 'Matikan flash' : 'Nyalakan flash',
+                    child: Container(
+                      width: AppSpacing.target,
+                      height: AppSpacing.target,
+                      decoration: BoxDecoration(
+                        color: _isFlashOn
+                            ? Colors.amber.withValues(alpha: 0.25)
+                            : Colors.white.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(AppSpacing.sm),
+                        border: Border.all(
+                          color: _isFlashOn
+                              ? Colors.amber
+                              : Colors.white.withValues(alpha: 0.3),
+                        ),
+                      ),
+                      child: Icon(
+                        _isFlashOn ? Icons.flash_on : Icons.flash_off,
+                        size: AppSpacing.iconSmall,
+                        color: _isFlashOn ? Colors.amber : Colors.white,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: AppSpacing.xs),
+                ],
                 Container(
                   padding: const EdgeInsets.symmetric(
                     horizontal: AppSpacing.sm,
@@ -1185,7 +1243,7 @@ class _ScanScreenState extends State<ScanScreen>
               ),
               const SizedBox(height: AppSpacing.xxs),
               Text(
-                'Pastikan seluruh struk terlihat jelas',
+                'Ketuk kotak kamera untuk fokus · Pastikan struk terang & jelas',
                 style: AppTypography.meta(Colors.white.withValues(alpha: 0.5)),
               ),
             ],
