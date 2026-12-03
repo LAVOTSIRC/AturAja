@@ -151,22 +151,48 @@ class _PrivacySecurityScreenState extends State<PrivacySecurityScreen> {
     if (isExporting || app == null) {
       return;
     }
+
+    final ({DataExportFormat format, DataExportAction action})? choice =
+        await showModalBottomSheet<
+          ({DataExportFormat format, DataExportAction action})
+        >(
+          context: context,
+          isScrollControlled: true,
+          backgroundColor: ThemeScope.of(context).colors.surface,
+          shape: const RoundedRectangleBorder(
+            borderRadius: BorderRadius.vertical(
+              top: Radius.circular(AppSpacing.lg),
+            ),
+          ),
+          builder: (BuildContext sheetContext) => const _ExportOptionsSheet(),
+        );
+
+    if (!mounted || choice == null) {
+      return;
+    }
+
     setState(() => isExporting = true);
     try {
-      final DataExportResult result = await _exportService.exportAndShare(
+      final DataExportResult result = await _exportService.export(
         tasks: app.tasks,
         transactions: app.transactions,
         profile: app.profile,
+        format: choice.format,
+        action: choice.action,
       );
       if (!mounted) {
         return;
       }
-      _showMessage(
-        result.shared
-            ? 'Data berhasil disiapkan. Pilih aplikasi untuk menyimpan '
-                  'atau membagikan file.'
-            : 'File ekspor dibuat di ${result.folderPath}.',
-      );
+      if (choice.action == DataExportAction.saveToDevice) {
+        final String location = result.savedLocation ?? result.folderPath;
+        _showMessage('File berhasil disimpan di $location.');
+      } else {
+        _showMessage(
+          result.shared
+              ? 'File ${choice.format.title} siap dibagikan.'
+              : 'File ekspor dibuat di ${result.folderPath}.',
+        );
+      }
     } catch (error) {
       if (!mounted) {
         return;
@@ -365,8 +391,8 @@ class _PrivacySecurityScreenState extends State<PrivacySecurityScreen> {
                           subtitle: Text(
                             isExporting
                                 ? 'Menyiapkan data...'
-                                : 'Bagikan salinan tugas, transaksi, dan profil '
-                                      'dalam format JSON/CSV.',
+                                : 'Simpan ke HP atau bagikan dalam format '
+                                      'CSV, JSON, atau ZIP.',
                             style: AppTypography.meta(c.textMuted),
                           ),
                           trailing: isExporting
@@ -591,6 +617,156 @@ class _VerifyPinDialogState extends State<_VerifyPinDialog> {
           child: const Text('Lanjut'),
         ),
       ],
+    );
+  }
+}
+
+class _ExportOptionsSheet extends StatefulWidget {
+  const _ExportOptionsSheet();
+
+  @override
+  State<_ExportOptionsSheet> createState() => _ExportOptionsSheetState();
+}
+
+class _ExportOptionsSheetState extends State<_ExportOptionsSheet> {
+  DataExportFormat _selectedFormat = DataExportFormat.transactionsCsv;
+
+  IconData _iconFor(DataExportFormat format) => switch (format) {
+    DataExportFormat.transactionsCsv => Icons.table_chart_outlined,
+    DataExportFormat.tasksCsv => Icons.checklist_rounded,
+    DataExportFormat.jsonBackup => Icons.data_object_rounded,
+    DataExportFormat.zipAll => Icons.folder_zip_outlined,
+  };
+
+  void _submit(DataExportAction action) {
+    Navigator.of(context).pop((format: _selectedFormat, action: action));
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final AppColors c = ThemeScope.of(context).colors;
+    return SafeArea(
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.md,
+          AppSpacing.sm,
+          AppSpacing.md,
+          AppSpacing.lg,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Center(
+              child: Container(
+                width: 40,
+                height: 4,
+                margin: const EdgeInsets.only(bottom: AppSpacing.md),
+                decoration: BoxDecoration(
+                  color: c.border,
+                  borderRadius: BorderRadius.circular(2),
+                ),
+              ),
+            ),
+            Text('Ekspor Data', style: AppTypography.title(c.text)),
+            const SizedBox(height: AppSpacing.xxs),
+            Text(
+              'Pilih format file, lalu simpan langsung ke folder Download '
+              'atau bagikan ke aplikasi lain.',
+              style: AppTypography.meta(c.textMuted),
+            ),
+            const SizedBox(height: AppSpacing.md),
+            ...DataExportFormat.values.map((DataExportFormat format) {
+              final bool selected = _selectedFormat == format;
+              return Padding(
+                padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(AppSpacing.sm),
+                  onTap: () => setState(() => _selectedFormat = format),
+                  child: Container(
+                    padding: const EdgeInsets.all(AppSpacing.sm),
+                    decoration: BoxDecoration(
+                      color: selected ? c.blueDim : c.surfaceHigh,
+                      borderRadius: BorderRadius.circular(AppSpacing.sm),
+                      border: Border.all(
+                        color: selected ? c.blue : c.border,
+                        width: selected ? 1.5 : 1,
+                      ),
+                    ),
+                    child: Row(
+                      children: [
+                        Icon(
+                          _iconFor(format),
+                          color: selected ? c.blue : c.textSub,
+                          size: AppSpacing.iconMedium,
+                        ),
+                        const SizedBox(width: AppSpacing.sm),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                format.title,
+                                style: AppTypography.label(c.text).copyWith(
+                                  fontWeight: selected
+                                      ? FontWeight.w700
+                                      : FontWeight.w600,
+                                ),
+                              ),
+                              const SizedBox(height: 2),
+                              Text(
+                                format.subtitle,
+                                style: AppTypography.caption(c.textMuted),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Icon(
+                          selected
+                              ? Icons.radio_button_checked
+                              : Icons.radio_button_off,
+                          color: selected ? c.blue : c.textMuted,
+                          size: AppSpacing.iconSmall,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              );
+            }),
+            const SizedBox(height: AppSpacing.sm),
+            Row(
+              children: [
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: () => _submit(DataExportAction.share),
+                    icon: const Icon(Icons.share_outlined, size: 18),
+                    label: const Text('Bagikan'),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: c.blue,
+                      side: BorderSide(color: c.blue),
+                      minimumSize: const Size(0, AppSpacing.target),
+                    ),
+                  ),
+                ),
+                const SizedBox(width: AppSpacing.sm),
+                Expanded(
+                  child: FilledButton.icon(
+                    onPressed: () => _submit(DataExportAction.saveToDevice),
+                    icon: const Icon(Icons.download_rounded, size: 18),
+                    label: const Text('Simpan ke HP'),
+                    style: FilledButton.styleFrom(
+                      backgroundColor: c.blue,
+                      foregroundColor: c.onAccent,
+                      minimumSize: const Size(0, AppSpacing.target),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
