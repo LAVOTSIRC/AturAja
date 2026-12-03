@@ -46,6 +46,25 @@ void main() {
       );
       expect(result.hasFinancialInfo, isFalse);
     });
+
+    test('withFallbackReason preserves fields and sets reason', () {
+      const ReceiptOcrResult base = ReceiptOcrResult(
+        merchant: 'Alfamart',
+        total: 15000,
+        date: null,
+        items: <ReceiptItem>[ReceiptItem(name: 'Roti', amount: 15000)],
+        rawText: 'ALFAMART',
+        usedLocalFallback: true,
+      );
+      final ReceiptOcrResult updated = base.withFallbackReason(
+        'Koneksi ke Gemini melebihi batas waktu.',
+      );
+      expect(updated.merchant, 'Alfamart');
+      expect(updated.total, 15000);
+      expect(updated.items, hasLength(1));
+      expect(updated.usedLocalFallback, isTrue);
+      expect(updated.fallbackReason, 'Koneksi ke Gemini melebihi batas waktu.');
+    });
   });
 
   // ── ReceiptItem ───────────────────────────────────────────────────────────
@@ -145,6 +164,28 @@ void main() {
       );
       expect(result.total, 20000);
     });
+
+    test(
+      'mengabaikan footer terima kasih yang berdekatan dengan angka total agar tidak double',
+      () {
+        final ReceiptOcrResult result = ReceiptOcrService.parseLocally(
+          'ALFAMART\n'
+          'Aqua 600ml 4.000\n'
+          'Roti Tawar 16.000\n'
+          'TOTAL 20.000\n'
+          'TERIMAKASIH SUDAH BERBELANJA\n'
+          '20.000\n'
+          'Anda Hemat 2.000\n'
+          'QRIS 20.000\n',
+        );
+        expect(result.items, hasLength(2));
+        expect(result.items.map((item) => item.name), [
+          'Aqua 600ml',
+          'Roti Tawar',
+        ]);
+        expect(result.total, 20000);
+      },
+    );
   });
 
   group('ReceiptOcrService.appCheckMessage', () {
