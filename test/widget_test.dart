@@ -1198,7 +1198,11 @@ void main() {
     await tester.ensureVisible(find.text('Ekspor data'));
     await tester.tap(find.text('Ekspor data'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('File ekspor dibuat'), findsOneWidget);
+    expect(find.text('Transaksi Keuangan (CSV)'), findsOneWidget);
+    expect(find.text('Semua File Sekaligus (ZIP)'), findsOneWidget);
+    await tester.tap(find.text('Simpan ke HP'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('File berhasil disimpan'), findsOneWidget);
 
     await tester.ensureVisible(find.text('Hapus akun'));
     await tester.tap(find.text('Hapus akun'));
