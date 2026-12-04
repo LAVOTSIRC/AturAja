@@ -809,34 +809,6 @@ class _TransactionDetailSheet extends StatelessWidget {
                 ],
               ],
             ),
-            const SizedBox(height: AppSpacing.md),
-            // Receipt section
-            Text('Foto Struk', style: AppTypography.overline(c.textMuted)),
-            const SizedBox(height: AppSpacing.xs),
-            Container(
-              width: double.infinity,
-              height: 140,
-              decoration: BoxDecoration(
-                color: c.surfaceHigh,
-                borderRadius: BorderRadius.circular(AppSpacing.md),
-                border: Border.all(color: c.border),
-              ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    Icons.receipt_long_outlined,
-                    size: AppSpacing.iconLarge,
-                    color: c.textMuted,
-                  ),
-                  const SizedBox(height: AppSpacing.xs),
-                  Text(
-                    'Tidak ada foto struk',
-                    style: AppTypography.caption(c.textMuted),
-                  ),
-                ],
-              ),
-            ),
             const SizedBox(height: AppSpacing.lg),
             // Edit / Delete
             Row(
