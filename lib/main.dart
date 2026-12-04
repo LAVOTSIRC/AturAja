@@ -36,6 +36,16 @@ Future<void> main() async {
           ? const AppleDebugProvider()
           : const AppleAppAttestProvider(),
     );
+    // Warm-up token di background agar sudah tersimpan di cache sebelum
+    // pengguna melakukan scan struk pertama.
+    unawaited(
+      FirebaseAppCheck.instance.getToken().catchError((Object error) {
+        if (kDebugMode) {
+          debugPrint('Warm-up token App Check gagal: $error');
+        }
+        return null;
+      }),
+    );
   } catch (error) {
     if (kDebugMode) {
       debugPrint('App Check gagal diaktifkan: $error');
@@ -52,13 +62,16 @@ Future<void> main() async {
   final RoastingAiService roastingAiService = RoastingAiService();
   final AppProvider app = await AppProvider.loadPersistent(
     userId: auth.user?.uid,
+    userEmail: auth.user?.email,
     cloudRepository: FirestoreCloudRepository(),
     notifications: notificationService,
     budgetAlerts: budgetAlertService,
     roastingGenerator: roastingAiService,
   );
   auth.addListener(() {
-    unawaited(app.switchUser(auth.user?.uid));
+    unawaited(
+      app.switchUser(auth.user?.uid, userEmail: auth.user?.email),
+    );
   });
   runApp(
     MultiProvider(
