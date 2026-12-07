@@ -1,0 +1,88 @@
+name: "Build & Release Android APK"
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release-apk:
+    name: "Build Signed Release APK"
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "17"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: "stable"
+          cache: true
+
+      - name: Restore google-services.json
+        env:
+          GS_B64: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -z "$GS_B64" ]; then
+            echo "::error::Secret GOOGLE_SERVICES_JSON belum diisi di GitHub Secrets!"
+            exit 1
+          fi
+          printf "%s" "$GS_B64" | base64 -di > android/app/google-services.json
+
+      - name: "Restore Release Keystore & key.properties"
+        env:
+          KS_B64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.KEY_PASSWORD }}
+          ALIAS_NAME: ${{ secrets.KEY_ALIAS }}
+        run: |
+          if [ -z "$KS_B64" ]; then
+            echo "::error::Secret KEYSTORE_BASE64 belum diisi di GitHub Secrets!"
+            exit 1
+          fi
+          printf "%s" "$KS_B64" | base64 -di > android/app/upload-keystore.jks
+          printf "storePassword=%s\nkeyPassword=%s\nkeyAlias=%s\nstoreFile=upload-keystore.jks\n" \
+            "$STORE_PASS" \
+            "$KEY_PASS" \
+            "$ALIAS_NAME" > android/key.properties
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Run static analysis
+        run: flutter analyze
+
+      - name: "Run unit & widget tests"
+        run: flutter test
+
+      - name: Build Release APK
+        run: flutter build apk --release
+
+      - name: Rename APK with version tag
+        run: |
+          VERSION_NAME="${GITHUB_REF_NAME:-manual}"
+          cp build/app/outputs/flutter-apk/app-release.apk "AturAja-${VERSION_NAME}.apk"
+
+      - name: Upload APK artifact (for manual runs)
+        uses: actions/upload-artifact@v4
+        with:
+          name: AturAja-APK
+          path: AturAja-*.apk
+
+      - name: "Create GitHub Release & Attach APK"
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: AturAja-${{ github.ref_name }}.apk
+          generate_release_notes: true
