@@ -7,8 +7,10 @@ import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/theme_scope.dart';
+import '../utils/snackbar_helper.dart';
 import '../utils/task_schedule.dart';
 import '../widgets/common.dart';
+import '../widgets/list_controls.dart';
 import 'brain_dump_finance_screen.dart';
 
 enum TaskFilter { all, pending, urgent, done }
@@ -68,9 +70,12 @@ class TaskScreen extends StatefulWidget {
 }
 
 class _TaskScreenState extends State<TaskScreen> {
+  static const int _pageSize = 10;
+
   TaskFilter activeFilter = TaskFilter.all;
   String selectedCategoryFilter = 'Semua';
   String searchQuery = '';
+  int _visibleCount = _pageSize;
   final TextEditingController searchController = TextEditingController();
 
   List<TaskItem> get list => widget.tasks;
@@ -83,42 +88,26 @@ class _TaskScreenState extends State<TaskScreen> {
 
   void _clearSearch() {
     searchController.clear();
-    setState(() => searchQuery = '');
+    setState(() {
+      searchQuery = '';
+      _visibleCount = _pageSize;
+    });
   }
 
   void _showMessage(String message, {bool isError = false}) {
-    final AppColors c = ThemeScope.of(context).colors;
-    ScaffoldMessenger.of(context).hideCurrentSnackBar();
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: Row(
-          children: [
-            Icon(
-              isError
-                  ? Icons.error_outline_rounded
-                  : Icons.info_outline_rounded,
-              color: isError ? c.expense : c.blue,
-              size: AppSpacing.iconSmall,
-            ),
-            const SizedBox(width: AppSpacing.xs),
-            Expanded(child: Text(message, style: AppTypography.label(c.text))),
-          ],
-        ),
-        behavior: SnackBarBehavior.floating,
-        backgroundColor: c.surface,
-        elevation: 6,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(AppSpacing.md),
-          side: BorderSide(color: isError ? c.expense : c.border, width: 1.5),
-        ),
-        margin: const EdgeInsets.all(AppSpacing.md),
-        duration: const Duration(seconds: 2),
-      ),
-    );
+    if (isError) {
+      showErrorSnackBar(context, message);
+      return;
+    }
+    showInfoSnackBar(context, message);
   }
 
+  TaskItem? _taskById(String id) =>
+      list.where((TaskItem t) => t.id == id).firstOrNull;
+
   void _toggleDone(String id) {
-    final task = list.firstWhere((t) => t.id == id, orElse: () => list.first);
+    final TaskItem? task = _taskById(id);
+    if (task == null) return;
     final isDoneNow = !task.done;
     _showMessage(
       isDoneNow
@@ -147,7 +136,8 @@ class _TaskScreenState extends State<TaskScreen> {
   }
 
   void _deleteTask(String id) {
-    final task = list.firstWhere((t) => t.id == id, orElse: () => list.first);
+    final TaskItem? task = _taskById(id);
+    if (task == null) return;
     widget.onDeleteTask?.call(id);
     _showMessage('Tugas "${task.title}" telah dihapus.', isError: true);
   }
@@ -282,199 +272,227 @@ class _TaskScreenState extends State<TaskScreen> {
     final AppColors c = ThemeScope.of(context).colors;
     final List<TaskItem> pending = list.where((TaskItem t) => !t.done).toList();
 
-    final filtered = _filteredList;
+    final List<TaskItem> filtered = _filteredList;
+    final List<TaskItem> visibleTasks = filtered.take(_visibleCount).toList();
 
     return Scaffold(
       backgroundColor: c.bg,
       body: SafeArea(
         child: LayoutBuilder(
           builder: (context, constraints) {
-            return SingleChildScrollView(
+            return CustomScrollView(
               physics: const AlwaysScrollableScrollPhysics(),
-              padding: const EdgeInsets.only(bottom: AppSpacing.screenBottom),
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  minHeight: constraints.maxHeight - AppSpacing.screenBottom,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    // Header
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(
-                        AppSpacing.md,
-                        AppSpacing.lg,
-                        AppSpacing.md,
-                        AppSpacing.sm,
-                      ),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Tugas',
-                                  style: AppTypography.titleLarge(c.text)
-                                      .copyWith(
-                                        fontWeight: FontWeight.w800,
-                                        letterSpacing: -0.3,
+              slivers: [
+                SliverToBoxAdapter(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      // Header
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          AppSpacing.md,
+                          AppSpacing.lg,
+                          AppSpacing.md,
+                          AppSpacing.sm,
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    'Tugas',
+                                    style: AppTypography.titleLarge(c.text)
+                                        .copyWith(
+                                          fontWeight: FontWeight.w800,
+                                          letterSpacing: -0.3,
+                                        ),
+                                  ),
+                                  const SizedBox(height: AppSpacing.xxs),
+                                  Row(
+                                    children: [
+                                      Container(
+                                        width: 7,
+                                        height: 7,
+                                        decoration: BoxDecoration(
+                                          color: pending.isEmpty
+                                              ? c.teal
+                                              : c.amber,
+                                          shape: BoxShape.circle,
+                                        ),
                                       ),
+                                      const SizedBox(width: AppSpacing.xxs),
+                                      Expanded(
+                                        child: Text(
+                                          pending.isEmpty
+                                              ? 'Semua tugas selesai'
+                                              : '${pending.length} tugas perlu diselesaikan',
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: AppTypography.meta(c.textMuted),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                            PressableScale(
+                              onTap: _openTaskFormScreen,
+                              semanticLabel: 'Tambah tugas baru',
+                              tooltip: 'Tambah tugas baru',
+                              child: Container(
+                                constraints: const BoxConstraints(
+                                  minHeight: AppSpacing.target,
                                 ),
-                                const SizedBox(height: AppSpacing.xxs),
-                                Row(
-                                  children: [
-                                    Container(
-                                      width: 7,
-                                      height: 7,
-                                      decoration: BoxDecoration(
-                                        color: pending.isEmpty
-                                            ? c.teal
-                                            : c.amber,
-                                        shape: BoxShape.circle,
-                                      ),
-                                    ),
-                                    const SizedBox(width: AppSpacing.xxs),
-                                    Text(
-                                      pending.isEmpty
-                                          ? 'Semua tugas selesai'
-                                          : '${pending.length} tugas perlu diselesaikan',
-                                      style: AppTypography.meta(c.textMuted),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: AppSpacing.sm,
+                                ),
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: c.blue,
+                                  borderRadius: BorderRadius.circular(
+                                    AppSpacing.huge,
+                                  ),
+                                  boxShadow: [
+                                    BoxShadow(
+                                      color: c.blue.withValues(alpha: 0.25),
+                                      blurRadius: AppSpacing.sm,
+                                      offset: const Offset(0, 4),
                                     ),
                                   ],
                                 ),
-                              ],
-                            ),
-                          ),
-                          PressableScale(
-                            onTap: _openTaskFormScreen,
-                            semanticLabel: 'Tambah tugas baru',
-                            tooltip: 'Tambah tugas baru',
-                            child: Container(
-                              constraints: const BoxConstraints(
-                                minHeight: AppSpacing.target,
-                              ),
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: AppSpacing.sm,
-                              ),
-                              alignment: Alignment.center,
-                              decoration: BoxDecoration(
-                                color: c.blue,
-                                borderRadius: BorderRadius.circular(
-                                  AppSpacing.huge,
-                                ),
-                                boxShadow: [
-                                  BoxShadow(
-                                    color: c.blue.withValues(alpha: 0.25),
-                                    blurRadius: AppSpacing.sm,
-                                    offset: const Offset(0, 4),
-                                  ),
-                                ],
-                              ),
-                              child: Row(
-                                children: [
-                                  Icon(
-                                    Icons.add_rounded,
-                                    size: AppSpacing.iconSmall,
-                                    color: c.onAccent,
-                                  ),
-                                  const SizedBox(width: AppSpacing.xxs),
-                                  Text(
-                                    'Tambah',
-                                    style: AppTypography.button(c.onAccent),
-                                  ),
-                                ],
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-
-                    // Progress penyelesaian tugas
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.md,
-                      ),
-                      child: _buildProgressCard(c),
-                    ),
-
-                    const SizedBox(height: AppSpacing.sm),
-
-                    // Pencarian tugas
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.md,
-                      ),
-                      child: _buildSearchField(c),
-                    ),
-
-                    const SizedBox(height: AppSpacing.sm),
-
-                    // Dropdown Filter Bar
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.md,
-                        vertical: AppSpacing.xs,
-                      ),
-                      child: _buildFilterDropdowns(c),
-                    ),
-
-                    const SizedBox(height: AppSpacing.xs),
-
-                    // Task List Area
-                    Padding(
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: AppSpacing.md,
-                      ),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Padding(
-                            padding: const EdgeInsets.only(
-                              bottom: AppSpacing.sm,
-                              left: AppSpacing.xxs,
-                            ),
-                            child: Row(
-                              children: [
-                                Expanded(
-                                  child: Text(
-                                    _getFilterSectionTitle(),
-                                    style: AppTypography.caption(c.textSub)
-                                        .copyWith(
-                                          fontWeight: FontWeight.w800,
-                                          letterSpacing: 0.8,
-                                        ),
-                                  ),
-                                ),
-                                Text(
-                                  '${filtered.length} tugas',
-                                  style: AppTypography.micro(c.textMuted),
-                                ),
-                              ],
-                            ),
-                          ),
-                          if (filtered.isEmpty)
-                            _buildEmptyStateForFilter()
-                          else
-                            Column(
-                              children: filtered
-                                  .map(
-                                    (TaskItem t) => Padding(
-                                      padding: const EdgeInsets.only(
-                                        bottom: AppSpacing.xs,
-                                      ),
-                                      child: _taskTile(c, t),
+                                child: Row(
+                                  children: [
+                                    Icon(
+                                      Icons.add_rounded,
+                                      size: AppSpacing.iconSmall,
+                                      color: c.onAccent,
                                     ),
-                                  )
-                                  .toList(),
+                                    const SizedBox(width: AppSpacing.xxs),
+                                    Text(
+                                      'Tambah',
+                                      style: AppTypography.button(c.onAccent),
+                                    ),
+                                  ],
+                                ),
+                              ),
                             ),
-                        ],
+                          ],
+                        ),
                       ),
-                    ),
-                  ],
+
+                      // Progress penyelesaian tugas
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.md,
+                        ),
+                        child: _buildProgressCard(c),
+                      ),
+
+                      const SizedBox(height: AppSpacing.sm),
+
+                      // Pencarian tugas
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.md,
+                        ),
+                        child: _buildSearchField(c),
+                      ),
+
+                      const SizedBox(height: AppSpacing.sm),
+
+                      // Dropdown Filter Bar
+                      Padding(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: AppSpacing.md,
+                          vertical: AppSpacing.xs,
+                        ),
+                        child: _buildFilterDropdowns(c),
+                      ),
+
+                      const SizedBox(height: AppSpacing.xs),
+
+                      // Judul daftar tugas
+                      Padding(
+                        padding: const EdgeInsets.fromLTRB(
+                          AppSpacing.md + AppSpacing.xxs,
+                          0,
+                          AppSpacing.md,
+                          AppSpacing.sm,
+                        ),
+                        child: Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                _getFilterSectionTitle(),
+                                style: AppTypography.caption(c.textSub)
+                                    .copyWith(
+                                      fontWeight: FontWeight.w800,
+                                      letterSpacing: 0.8,
+                                    ),
+                              ),
+                            ),
+                            Text(
+                              '${filtered.length} tugas',
+                              style: AppTypography.micro(c.textMuted),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
-              ),
+                // Daftar tugas dibangun lazy & terpaginasi, mendukung swipe
+                // kiri untuk membuka tombol hapus tanpa langsung menghapus.
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                  ),
+                  sliver: visibleTasks.isEmpty
+                      ? SliverToBoxAdapter(child: _buildEmptyStateForFilter())
+                      : SliverList.builder(
+                          itemCount: visibleTasks.length,
+                          itemBuilder: (BuildContext context, int index) {
+                            final TaskItem task = visibleTasks[index];
+                            return Padding(
+                              padding: const EdgeInsets.only(
+                                bottom: AppSpacing.xs,
+                              ),
+                              child: SwipeRevealDeleteTile(
+                                key: ValueKey<String>('task-swipe-${task.id}'),
+                                deleteTooltip: 'Hapus tugas ${task.title}',
+                                deleteSemanticLabel:
+                                    'Hapus tugas ${task.title}',
+                                onDelete: () => _confirmDeleteTask(task),
+                                child: _taskTile(c, task),
+                              ),
+                            );
+                          },
+                        ),
+                ),
+                SliverPadding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                  ),
+                  sliver: SliverToBoxAdapter(
+                    child: ListPaginationFooter(
+                      visibleCount: visibleTasks.length,
+                      totalCount: filtered.length,
+                      pageSize: _pageSize,
+                      unitLabel: 'tugas',
+                      onShowMore: () =>
+                          setState(() => _visibleCount += _pageSize),
+                      onCollapse: () =>
+                          setState(() => _visibleCount = _pageSize),
+                    ),
+                  ),
+                ),
+                const SliverToBoxAdapter(
+                  child: SizedBox(height: AppSpacing.screenBottom),
+                ),
+              ],
             );
           },
         ),
@@ -497,7 +515,7 @@ class _TaskScreenState extends State<TaskScreen> {
         : todayTasks.isEmpty
         ? '$done dari $total tugas selesai. Tambahkan tugas untuk hari ini!'
         : '$todayDone/${todayTasks.length} tugas hari ini selesai — '
-            '${percent < 50 ? 'ayo selesaikan satu tugas!' : 'hampir selesai, teruskan!'}';
+              '${percent < 50 ? 'ayo selesaikan satu tugas!' : 'hampir selesai, teruskan!'}';
 
     return AppCard(
       padding: const EdgeInsets.all(AppSpacing.md),
@@ -528,9 +546,8 @@ class _TaskScreenState extends State<TaskScreen> {
                   children: [
                     Text(
                       'Progress tugas',
-                      style: AppTypography.label(
-                        c.text,
-                      ).copyWith(fontWeight: FontWeight.w700),
+                      style: AppTypography.label(c.text)
+                          .copyWith(fontWeight: FontWeight.w700),
                     ),
                     const SizedBox(height: AppSpacing.xxs),
                     Text(
@@ -542,9 +559,8 @@ class _TaskScreenState extends State<TaskScreen> {
               ),
               Text(
                 '$percent%',
-                style: AppTypography.title(
-                  c.blue,
-                ).copyWith(fontWeight: FontWeight.w800),
+                style: AppTypography.title(c.blue)
+                    .copyWith(fontWeight: FontWeight.w800),
               ),
             ],
           ),
@@ -568,51 +584,15 @@ class _TaskScreenState extends State<TaskScreen> {
   }
 
   Widget _buildSearchField(AppColors c) {
-    return AppCard(
-      padding: const EdgeInsets.symmetric(
-        horizontal: AppSpacing.sm,
-        vertical: AppSpacing.xxs,
-      ),
-      background: c.surface,
-      borderColor: c.border.withValues(alpha: 0.55),
-      child: Row(
-        children: [
-          Icon(
-            Icons.search_rounded,
-            color: c.textMuted,
-            size: AppSpacing.iconSmall,
-          ),
-          const SizedBox(width: AppSpacing.xs),
-          Expanded(
-            child: TextField(
-              controller: searchController,
-              onChanged: (String value) =>
-                  setState(() => searchQuery = value),
-              style: AppTypography.body(c.text),
-              decoration: InputDecoration(
-                hintText: 'Cari tugas...',
-                hintStyle: AppTypography.body(c.textMuted),
-                border: InputBorder.none,
-                isDense: true,
-              ),
-            ),
-          ),
-          if (searchQuery.isNotEmpty)
-            PressableScale(
-              onTap: _clearSearch,
-              tooltip: 'Hapus pencarian',
-              semanticLabel: 'Hapus pencarian',
-              child: Padding(
-                padding: const EdgeInsets.all(AppSpacing.xxs),
-                child: Icon(
-                  Icons.close_rounded,
-                  color: c.textMuted,
-                  size: AppSpacing.iconSmall,
-                ),
-              ),
-            ),
-        ],
-      ),
+    return AppSearchField(
+      controller: searchController,
+      query: searchQuery,
+      hintText: 'Cari tugas...',
+      onChanged: (String value) => setState(() {
+        searchQuery = value;
+        _visibleCount = _pageSize;
+      }),
+      onClear: _clearSearch,
     );
   }
 
@@ -665,7 +645,10 @@ class _TaskScreenState extends State<TaskScreen> {
                     ),
                     onChanged: (TaskFilter? newValue) {
                       if (newValue != null) {
-                        setState(() => activeFilter = newValue);
+                        setState(() {
+                          activeFilter = newValue;
+                          _visibleCount = _pageSize;
+                        });
                       }
                     },
                     items: [
@@ -720,7 +703,10 @@ class _TaskScreenState extends State<TaskScreen> {
                     ),
                     onChanged: (String? newValue) {
                       if (newValue != null) {
-                        setState(() => selectedCategoryFilter = newValue);
+                        setState(() {
+                          selectedCategoryFilter = newValue;
+                          _visibleCount = _pageSize;
+                        });
                       }
                     },
                     items: [
@@ -752,6 +738,7 @@ class _TaskScreenState extends State<TaskScreen> {
                     activeFilter = TaskFilter.all;
                     selectedCategoryFilter = 'Semua';
                     searchQuery = '';
+                    _visibleCount = _pageSize;
                   });
                   searchController.clear();
                 },
@@ -1005,52 +992,62 @@ class _TaskScreenState extends State<TaskScreen> {
                       ),
                       const SizedBox(height: AppSpacing.xs),
 
-                      Row(
+                      Wrap(
+                        spacing: AppSpacing.xs,
+                        runSpacing: AppSpacing.xxs,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
-                          Icon(
-                            isOverdue
-                                ? Icons.warning_amber_rounded
-                                : Icons.access_time_rounded,
-                            size: AppSpacing.sm,
-                            color: t.done
-                                ? c.textMuted
-                                : (isOverdue
-                                      ? c.expense
-                                      : (isUrgent ? c.amber : c.textMuted)),
-                          ),
-                          const SizedBox(width: AppSpacing.xxs),
-                          Text(
-                            t.deadlineLabel,
-                            style:
-                                AppTypography.micro(
-                                  t.done
-                                      ? c.textMuted
-                                      : (isOverdue
-                                            ? c.expense
-                                            : (isUrgent
-                                                  ? c.amber
-                                                  : c.textMuted)),
-                                ).copyWith(
-                                  fontWeight: !t.done && (isOverdue || isUrgent)
-                                      ? FontWeight.w600
-                                      : FontWeight.w400,
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              Icon(
+                                isOverdue
+                                    ? Icons.warning_amber_rounded
+                                    : Icons.access_time_rounded,
+                                size: AppSpacing.sm,
+                                color: t.done
+                                    ? c.textMuted
+                                    : (isOverdue
+                                          ? c.expense
+                                          : (isUrgent ? c.amber : c.textMuted)),
+                              ),
+                              const SizedBox(width: AppSpacing.xxs),
+                              Flexible(
+                                child: Text(
+                                  t.deadlineLabel,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style:
+                                      AppTypography.micro(
+                                        t.done
+                                            ? c.textMuted
+                                            : (isOverdue
+                                                  ? c.expense
+                                                  : (isUrgent
+                                                        ? c.amber
+                                                        : c.textMuted)),
+                                      ).copyWith(
+                                        fontWeight:
+                                            !t.done && (isOverdue || isUrgent)
+                                            ? FontWeight.w600
+                                            : FontWeight.w400,
+                                      ),
                                 ),
+                              ),
+                            ],
                           ),
-                          if (!t.done && isOverdue) ...[
-                            const SizedBox(width: AppSpacing.xs),
+                          if (!t.done && isOverdue)
                             Pill(
                               text: '⚠️ Terlewat',
                               color: c.expense,
                               background: c.expenseDim,
-                            ),
-                          ] else if (!t.done && isUrgent) ...[
-                            const SizedBox(width: AppSpacing.xs),
+                            )
+                          else if (!t.done && isUrgent)
                             Pill(
                               text: 'Mendesak (<24j)',
                               color: c.amber,
                               background: c.amberDim,
                             ),
-                          ],
                         ],
                       ),
                     ],
@@ -1504,8 +1501,8 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
       debugPrint('Brain Dump Gemini gagal: $error');
       debugPrintStack(stackTrace: stackTrace);
     } catch (error, stackTrace) {
-      aiFailure = 'Kesalahan tidak terduga: $error';
-      debugPrint('Brain Dump Gemini gagal: $error');
+      aiFailure = 'Layanan AI sedang tidak tersedia, hasil dibaca secara lokal.';
+      debugPrint('Brain Dump AI gagal: $error');
       debugPrintStack(stackTrace: stackTrace);
     }
 
@@ -1548,7 +1545,9 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
       sourceText: '${item.title} ${item.description ?? ''}',
     );
     final String title = _normalizeDraftTitle(cleanTitle, dueDate);
-    final String cleanDescription = sanitizeBrainDumpText(item.description ?? '');
+    final String cleanDescription = sanitizeBrainDumpText(
+      item.description ?? '',
+    );
     return TaskItem(
       id: '',
       title: title,
@@ -1572,7 +1571,8 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
       final String clean = segment.trim();
       if (clean.isEmpty) continue;
       final DateTime? explicitDue = parseSchedule(clean);
-      final DateTime dueDate = explicitDue ?? inheritedDue ?? dueAtCurrentTime();
+      final DateTime dueDate =
+          explicitDue ?? inheritedDue ?? dueAtCurrentTime();
       inheritedDue ??= dueDate;
       final String title = _normalizeDraftTitle(
         _extractLocalTaskTitle(clean),
@@ -1773,19 +1773,21 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
       final DateTime? dueDate = draft.dueDate;
       if (draft.title.trim().length < 4) {
         setState(() {
-          errorMessage = 'Judul "$draft.title" terlalu pendek (minimal 4 karakter).';
+          errorMessage =
+              'Judul "${draft.title}" terlalu pendek (minimal 4 karakter).';
         });
         return;
       }
       if (draft.categories.isEmpty) {
         setState(() {
-          errorMessage = 'Pilih minimal 1 kategori untuk "$draft.title".';
+          errorMessage = 'Pilih minimal 1 kategori untuk "${draft.title}".';
         });
         return;
       }
       if (dueDate == null || dueDate.isBefore(now)) {
         setState(() {
-          errorMessage = 'Tenggat "$draft.title" sudah lewat. Periksa kembali.';
+          errorMessage =
+              'Tenggat "${draft.title}" sudah lewat. Periksa kembali.';
         });
         return;
       }
@@ -1811,11 +1813,29 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
     Navigator.of(context).pop();
   }
 
-  /// Tenggat saat ini; jika belum dipilih, hari ini pukul 23:59.
+  /// Tenggat saat ini; jika belum dipilih, hari ini pukul 23:59 (atau besok
+  /// pukul 23:59 bila waktu sudah melewati 23:59 hari ini).
   DateTime _currentDueOrDefault() {
+    if (selectedDueDate != null) {
+      return selectedDueDate!;
+    }
     final DateTime now = DateTime.now();
-    return selectedDueDate ??
-        DateTime(now.year, now.month, now.day, defaultDueHour, defaultDueMinute);
+    final DateTime todayEnd = DateTime(
+      now.year,
+      now.month,
+      now.day,
+      defaultDueHour,
+      defaultDueMinute,
+    );
+    return todayEnd.isAfter(now)
+        ? todayEnd
+        : DateTime(
+            now.year,
+            now.month,
+            now.day + 1,
+            defaultDueHour,
+            defaultDueMinute,
+          );
   }
 
   void _setDueDate(DateTime value) {
@@ -2020,7 +2040,9 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
           children: [
             // Mode Switcher Tabs
             if (widget.enableBrainDump &&
-                !isEditing && !isPreviewing && !isEditingDraft) ...[
+                !isEditing &&
+                !isPreviewing &&
+                !isEditingDraft) ...[
               Container(
                 margin: const EdgeInsets.fromLTRB(
                   AppSpacing.md,
@@ -2768,11 +2790,8 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
             runSpacing: 4,
             children: [
               ...draft.categories.map(
-                (String category) => Pill(
-                  text: category,
-                  color: c.blue,
-                  background: c.blueDim,
-                ),
+                (String category) =>
+                    Pill(text: category, color: c.blue, background: c.blueDim),
               ),
               Pill(
                 text: draft.deadlineLabel,
@@ -2783,10 +2802,7 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
           ),
           if (draft.description.trim().isNotEmpty) ...[
             const SizedBox(height: AppSpacing.xs),
-            Text(
-              draft.description,
-              style: AppTypography.caption(c.textSub),
-            ),
+            Text(draft.description, style: AppTypography.caption(c.textSub)),
           ],
           const SizedBox(height: AppSpacing.xs),
           const Divider(height: 1),
@@ -2914,8 +2930,6 @@ class _TaskFormScreenState extends State<TaskFormScreen> {
       ),
     );
   }
-
-
 
   InputDecoration _cleanInputDecoration(
     AppColors c, {

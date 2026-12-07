@@ -9,9 +9,14 @@ import 'package:permission_handler/permission_handler.dart';
 /// Error yang bisa ditampilkan langsung ke pengguna saat kamera gagal dibuka.
 class ReceiptCameraException implements Exception {
   final String message;
+  final bool permissionDenied;
   final bool permanentlyDenied;
 
-  const ReceiptCameraException(this.message, {this.permanentlyDenied = false});
+  const ReceiptCameraException(
+    this.message, {
+    bool permissionDenied = false,
+    this.permanentlyDenied = false,
+  }) : permissionDenied = permissionDenied || permanentlyDenied;
 
   @override
   String toString() => message;
@@ -33,9 +38,17 @@ class ReceiptCamera {
   @visibleForTesting
   static Future<String?> Function()? debugPickGalleryOverride;
 
-  static bool get isDebugOverrideActive => debugCaptureOverride != null;
+  /// Dipakai oleh widget test untuk mensimulasikan status/penolakan izin kamera.
+  @visibleForTesting
+  static Future<void> Function()? debugPermissionOverride;
+
+  static bool get isDebugOverrideActive =>
+      debugCaptureOverride != null || debugPickGalleryOverride != null;
 
   static Future<CameraController?> createController() async {
+    if (debugPermissionOverride != null) {
+      await debugPermissionOverride!();
+    }
     if (isDebugOverrideActive) {
       return null;
     }
@@ -45,17 +58,23 @@ class ReceiptCamera {
     try {
       final List<CameraDescription> cameras = await availableCameras();
       if (cameras.isEmpty) {
-        throw const ReceiptCameraException('Kamera tidak ditemukan pada perangkat ini.');
+        throw const ReceiptCameraException(
+          'Kamera tidak ditemukan pada perangkat ini.',
+        );
       }
 
       final CameraDescription description = cameras.firstWhere(
-        (CameraDescription camera) => camera.lensDirection == CameraLensDirection.back,
+        (CameraDescription camera) =>
+            camera.lensDirection == CameraLensDirection.back,
         orElse: () => cameras.first,
       );
 
       // Coba resolusi tertinggi dulu, fallback ke high jika tidak didukung
       CameraController? controller;
-      for (final ResolutionPreset preset in [ResolutionPreset.veryHigh, ResolutionPreset.high]) {
+      for (final ResolutionPreset preset in [
+        ResolutionPreset.veryHigh,
+        ResolutionPreset.high,
+      ]) {
         final CameraController candidate = CameraController(
           description,
           preset,
@@ -65,8 +84,12 @@ class ReceiptCamera {
           await candidate.initialize();
           controller = candidate;
           break;
-        } on CameraException {
+        } on CameraException catch (error) {
           await candidate.dispose();
+          final String code = error.code.toLowerCase();
+          if (code.contains('access') || code.contains('denied')) {
+            rethrow;
+          }
           // Lanjut ke preset berikutnya
         }
       }
@@ -82,10 +105,16 @@ class ReceiptCamera {
     } on ReceiptCameraException {
       rethrow;
     } on CameraException catch (error) {
+      final String code = error.code.toLowerCase();
+      final bool isAccessError =
+          code.contains('access') || code.contains('denied');
       throw ReceiptCameraException(
-        'Kamera tidak dapat dibuka (${error.code}). '
-        'Pastikan izin kamera aktif dan coba lagi.',
-        permanentlyDenied: error.code.toLowerCase().contains('accessdenied'),
+        isAccessError
+            ? 'Izin kamera diperlukan untuk memindai struk.'
+            : 'Kamera tidak dapat dibuka (${error.code}). '
+                  'Pastikan izin kamera aktif dan coba lagi.',
+        permissionDenied: isAccessError,
+        permanentlyDenied: code.contains('accessdenied'),
       );
     } catch (_) {
       throw const ReceiptCameraException(
@@ -99,14 +128,18 @@ class ReceiptCamera {
     if (override != null) return override();
 
     if (controller == null || !controller.value.isInitialized) {
-      throw const ReceiptCameraException('Kamera belum siap. Tunggu sebentar lalu coba lagi.');
+      throw const ReceiptCameraException(
+        'Kamera belum siap. Tunggu sebentar lalu coba lagi.',
+      );
     }
 
     try {
       final XFile photo = await controller.takePicture();
       return photo.path;
     } on CameraException catch (error) {
-      throw ReceiptCameraException('Gagal mengambil foto (${error.code}). Coba lagi.');
+      throw ReceiptCameraException(
+        'Gagal mengambil foto (${error.code}). Coba lagi.',
+      );
     }
   }
 
@@ -130,7 +163,10 @@ class ReceiptCamera {
   }
 
   /// Toggle flash/torch pada kamera.
-  static Future<void> toggleFlash(CameraController? controller, FlashMode mode) async {
+  static Future<void> toggleFlash(
+    CameraController? controller,
+    FlashMode mode,
+  ) async {
     if (controller == null || !controller.value.isInitialized) return;
     try {
       await controller.setFlashMode(mode);
@@ -163,14 +199,26 @@ class ReceiptCamera {
         await controller.setFocusPoint(normalized);
       }
     } on CameraException catch (e) {
-      if (kDebugMode) debugPrint('[ReceiptCamera] Focus/Exposure error: ${e.code}');
+      if (kDebugMode) {
+        debugPrint('[ReceiptCamera] Focus/Exposure error: ${e.code}');
+      }
     }
   }
 
   static Future<void> openSettings() => openAppSettings();
 
   static Future<void> _requestPermissionIfNeeded() async {
-    if (!Platform.isAndroid) return;
+    if (!Platform.isAndroid && !Platform.isIOS) return;
+
+    final PermissionStatus current = await Permission.camera.status;
+    if (current.isGranted) return;
+    if (current.isPermanentlyDenied || current.isRestricted) {
+      throw const ReceiptCameraException(
+        'Izin kamera diblokir. Buka pengaturan aplikasi untuk mengaktifkannya.',
+        permissionDenied: true,
+        permanentlyDenied: true,
+      );
+    }
 
     final PermissionStatus status = await Permission.camera.request();
     if (!status.isGranted) {
@@ -178,6 +226,7 @@ class ReceiptCamera {
         status.isPermanentlyDenied
             ? 'Izin kamera diblokir. Buka pengaturan aplikasi untuk mengaktifkannya.'
             : 'Izin kamera diperlukan untuk memindai struk.',
+        permissionDenied: true,
         permanentlyDenied: status.isPermanentlyDenied,
       );
     }

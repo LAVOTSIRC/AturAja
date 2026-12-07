@@ -13,7 +13,7 @@ import '../utils/format.dart';
 import '../utils/snackbar_helper.dart';
 import '../widgets/common.dart';
 
-enum _SettingsDestination { notifications, cloud, budget, nlp, privacy }
+enum _SettingsDestination { notifications, cloud, budget, rate, nlp, privacy }
 
 class _SettingItem {
   final IconData icon;
@@ -31,13 +31,11 @@ class _SettingItem {
 
 class _ProfileDraft {
   final String username;
-  final String email;
   final String? currentPassword;
   final String? password;
 
   const _ProfileDraft({
     required this.username,
-    required this.email,
     this.currentPassword,
     this.password,
   });
@@ -84,6 +82,11 @@ class ProfileScreen extends StatefulWidget {
       Icons.credit_card_outlined,
       'Limit Anggaran',
       _SettingsDestination.budget,
+    ),
+    _SettingItem(
+      Icons.currency_exchange_rounded,
+      'Konversi Kurs',
+      _SettingsDestination.rate,
     ),
     _SettingItem(
       Icons.psychology_outlined,
@@ -187,14 +190,10 @@ class _ProfileScreenState extends State<ProfileScreen> {
     if (choice == 'default') {
       setState(() => avatarLabel = _initialsFromName(fullName));
       _notifyProfileChanged();
-      ScaffoldMessenger.of(
-        context,
-      ).showSnackBar(const SnackBar(content: Text('Avatar bawaan digunakan.')));
+      showInfoSnackBar(context, 'Avatar bawaan digunakan.');
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Pemilih galeri akan segera tersedia.')),
-    );
+    showInfoSnackBar(context, 'Pemilih galeri akan segera tersedia.');
   }
 
   Future<void> _openEditProfile() async {
@@ -216,7 +215,6 @@ class _ProfileScreenState extends State<ProfileScreen> {
     }
     setState(() {
       fullName = draft.username;
-      email = draft.email;
       avatarLabel = _initialsFromName(draft.username);
     });
     _notifyProfileChanged();
@@ -258,9 +256,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
       }
       widget.onPasswordChanged?.call(newPassword);
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('Profil berhasil diperbarui.')),
-    );
+    showInfoSnackBar(context, 'Profil berhasil diperbarui.');
   }
 
   Future<void> _openSetting(_SettingItem item) async {
@@ -272,15 +268,14 @@ class _ProfileScreenState extends State<ProfileScreen> {
       _SettingsDestination.notifications => AppRoutes.notificationSettings,
       _SettingsDestination.cloud => AppRoutes.cloudBackup,
       _SettingsDestination.budget => AppRoutes.budgetLimit,
+      _SettingsDestination.rate => AppRoutes.exchangeRate,
       _SettingsDestination.nlp => AppRoutes.nlpSimulation,
       _SettingsDestination.privacy => AppRoutes.privacySecurity,
     };
 
     final bool? saved = await context.push<bool>(path);
     if (selected == _SettingsDestination.budget && saved == true && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Limit anggaran berhasil diperbarui.')),
-      );
+      showInfoSnackBar(context, 'Limit anggaran berhasil diperbarui.');
     }
   }
 
@@ -497,6 +492,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
         settings.monthlyBudgetLimit == 0
             ? 'Nonaktif (opsional)'
             : '${formatRupiah(settings.monthlyBudgetLimit)}/bulan',
+      _SettingsDestination.rate => 'USD ke Rupiah',
       _SettingsDestination.nlp => settings.nlpModelStatus,
       _SettingsDestination.privacy => settings.privacyStatus,
       null => '',
@@ -637,7 +633,6 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
   late final TextEditingController currentPasswordController;
   late final TextEditingController passwordController;
   String? usernameError;
-  String? emailError;
   String? currentPasswordError;
   String? passwordError;
   bool obscureCurrentPassword = true;
@@ -663,7 +658,6 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
 
   void _save() {
     final String username = usernameController.text.trim();
-    final String email = emailController.text.trim();
     final String currentPassword = currentPasswordController.text;
     final String password = widget.canChangePassword
         ? passwordController.text
@@ -672,11 +666,6 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
     final String? nextUsernameError = username.isEmpty
         ? 'Username tidak boleh kosong.'
         : null;
-    final String? nextEmailError = email.isEmpty
-        ? 'Email tidak boleh kosong.'
-        : (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email)
-              ? 'Masukkan format email yang valid.'
-              : null);
     final String? nextCurrentPasswordError =
         (widget.canChangePassword &&
             widget.requireCurrentPassword &&
@@ -690,12 +679,10 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
         : null;
 
     if (nextUsernameError != null ||
-        nextEmailError != null ||
         nextCurrentPasswordError != null ||
         nextPasswordError != null) {
       setState(() {
         usernameError = nextUsernameError;
-        emailError = nextEmailError;
         currentPasswordError = nextCurrentPasswordError;
         passwordError = nextPasswordError;
       });
@@ -705,7 +692,6 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
     Navigator.of(context).pop(
       _ProfileDraft(
         username: username,
-        email: email,
         currentPassword: currentPassword.isEmpty ? null : currentPassword,
         password: password.isEmpty ? null : password,
       ),
@@ -715,12 +701,6 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
   void _clearUsernameError() {
     if (usernameError != null) {
       setState(() => usernameError = null);
-    }
-  }
-
-  void _clearEmailError() {
-    if (emailError != null) {
-      setState(() => emailError = null);
     }
   }
 
@@ -777,7 +757,7 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
               Text('Edit Profil', style: AppTypography.titleLarge(c.text)),
               const SizedBox(height: AppSpacing.xs),
               Text(
-                'Atur username, email, dan password akunmu.',
+                'Atur username dan password akunmu.',
                 style: AppTypography.caption(c.textSub),
               ),
               const SizedBox(height: AppSpacing.md),
@@ -794,11 +774,16 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
               _profileField(
                 controller: emailController,
                 label: 'Email',
-                hint: 'Contoh: zidan@aturaja.id',
-                errorText: emailError,
+                hint: 'Email akun',
+                helperText: 'Email akun tidak dapat diubah.',
+                enabled: false,
                 keyboardType: TextInputType.emailAddress,
                 textInputAction: TextInputAction.next,
-                onChanged: (_) => _clearEmailError(),
+                suffixIcon: Icon(
+                  Icons.lock_outline_rounded,
+                  size: AppSpacing.iconSmall,
+                  color: c.textMuted,
+                ),
               ),
               const SizedBox(height: AppSpacing.sm),
               if (widget.canChangePassword) ...[
@@ -929,14 +914,18 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
     required TextInputAction textInputAction,
     TextCapitalization textCapitalization = TextCapitalization.none,
     bool obscureText = false,
+    bool enabled = true,
     Widget? suffixIcon,
     String? errorText,
+    String? helperText,
     TextInputType? keyboardType,
     ValueChanged<String>? onChanged,
   }) {
     final AppColors c = ThemeScope.of(context).colors;
     return TextField(
       controller: controller,
+      enabled: enabled,
+      readOnly: !enabled,
       textCapitalization: textCapitalization,
       obscureText: obscureText,
       keyboardType: keyboardType,
@@ -946,6 +935,8 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
         labelText: label,
         hintText: hint,
         errorText: errorText,
+        helperText: helperText,
+        helperStyle: AppTypography.caption(c.textMuted),
         suffixIcon: suffixIcon,
         hintStyle: AppTypography.body(c.textMuted),
         filled: true,
@@ -963,7 +954,7 @@ class _EditProfileSheetState extends State<_EditProfileSheet> {
           borderSide: BorderSide(color: c.focus, width: 1.5),
         ),
       ),
-      style: AppTypography.body(c.text),
+      style: AppTypography.body(enabled ? c.text : c.textMuted),
     );
   }
 }

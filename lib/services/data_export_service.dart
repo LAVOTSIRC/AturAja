@@ -289,10 +289,7 @@ class DataExportService {
     final Archive archive = Archive()
       ..addFile(ArchiveFile.bytes('$prefix.json', utf8.encode(jsonContent)))
       ..addFile(
-        ArchiveFile.bytes(
-          '${prefix}_tasks.csv',
-          utf8.encode(tasksCsvContent),
-        ),
+        ArchiveFile.bytes('${prefix}_tasks.csv', utf8.encode(tasksCsvContent)),
       )
       ..addFile(
         ArchiveFile.bytes(
@@ -332,18 +329,16 @@ class DataExportService {
     try {
       final Directory? downloads = await getDownloadsDirectory();
       if (downloads != null) {
-        return Directory(
-          '${downloads.path}${Platform.pathSeparator}AturAja',
-        )..createSync(recursive: true);
+        return Directory('${downloads.path}${Platform.pathSeparator}AturAja')
+          ..createSync(recursive: true);
       }
     } catch (_) {
       // Lanjut ke direktori dokumen aplikasi.
     }
     try {
       final Directory docs = await getApplicationDocumentsDirectory();
-      return Directory(
-        '${docs.path}${Platform.pathSeparator}AturAja_Exports',
-      )..createSync(recursive: true);
+      return Directory('${docs.path}${Platform.pathSeparator}AturAja_Exports')
+        ..createSync(recursive: true);
     } catch (error) {
       debugPrint('Direktori penyimpanan lokal tidak tersedia: $error');
       return _exportDirectory();

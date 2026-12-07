@@ -5,6 +5,7 @@ import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/theme_scope.dart';
+import '../utils/validators.dart';
 import '../widgets/common.dart';
 
 class BudgetLimitScreen extends StatefulWidget {
@@ -17,8 +18,8 @@ class BudgetLimitScreen extends StatefulWidget {
 }
 
 class _BudgetLimitScreenState extends State<BudgetLimitScreen> {
+  final GlobalKey<FormState> _formKey = GlobalKey<FormState>();
   late final TextEditingController limitController;
-  String? errorText;
 
   @override
   void initState() {
@@ -35,23 +36,12 @@ class _BudgetLimitScreenState extends State<BudgetLimitScreen> {
   }
 
   void _save() {
-    final String rawValue = limitController.text.trim();
-    if (rawValue.isEmpty) {
-      setState(() => errorText = 'Limit anggaran tidak boleh kosong.');
+    if (!(_formKey.currentState?.validate() ?? false)) {
       return;
     }
-
-    final int? value = int.tryParse(rawValue);
-    if (value == null) {
-      setState(() => errorText = 'Masukkan limit berupa angka yang valid.');
-      return;
-    }
-    if (value < 0) {
-      setState(() => errorText = 'Target anggaran tidak boleh negatif.');
-      return;
-    }
-
-    widget.settings.setMonthlyBudgetLimit(value);
+    widget.settings.setMonthlyBudgetLimit(
+      int.parse(limitController.text.trim()),
+    );
     Navigator.of(context).pop(true);
   }
 
@@ -78,32 +68,31 @@ class _BudgetLimitScreenState extends State<BudgetLimitScreen> {
             const SectionLabel('Limit Bulanan'),
             AppCard(
               padding: const EdgeInsets.all(AppSpacing.md),
-              child: TextField(
-                controller: limitController,
-                keyboardType: TextInputType.number,
-                autofocus: true,
-                onChanged: (_) {
-                  if (errorText != null) {
-                    setState(() => errorText = null);
-                  }
-                },
-                style: AppTypography.display(c.text),
-                decoration: InputDecoration(
-                  labelText: 'Batas pengeluaran per bulan',
-                  hintText: 'Contoh: 1200000',
-                  prefixText: 'Rp ',
-                  errorText: errorText,
-                  contentPadding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.md,
-                    vertical: AppSpacing.sm,
-                  ),
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(AppSpacing.sm),
-                    borderSide: BorderSide(color: c.border, width: 1.5),
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(AppSpacing.sm),
-                    borderSide: BorderSide(color: c.focus, width: 1.5),
+              child: Form(
+                key: _formKey,
+                child: TextFormField(
+                  controller: limitController,
+                  keyboardType: TextInputType.number,
+                  autofocus: true,
+                  autovalidateMode: AutovalidateMode.onUserInteraction,
+                  validator: validateBudgetLimit,
+                  style: AppTypography.display(c.text),
+                  decoration: InputDecoration(
+                    labelText: 'Batas pengeluaran per bulan',
+                    hintText: 'Contoh: 1200000',
+                    prefixText: 'Rp ',
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.md,
+                      vertical: AppSpacing.sm,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppSpacing.sm),
+                      borderSide: BorderSide(color: c.border, width: 1.5),
+                    ),
+                    focusedBorder: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(AppSpacing.sm),
+                      borderSide: BorderSide(color: c.focus, width: 1.5),
+                    ),
                   ),
                 ),
               ),

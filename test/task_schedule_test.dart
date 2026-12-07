@@ -48,14 +48,19 @@ void main() {
         DateTime(2026, 11, 25),
       );
       expect(parseDueDate('20/12/2026', now: now), DateTime(2026, 12, 20));
-      expect(parseDueDate('2026-12-01, 08:00', now: now), DateTime(2026, 12, 1));
+      expect(
+        parseDueDate('2026-12-01, 08:00', now: now),
+        DateTime(2026, 12, 1),
+      );
       expect(parseDueDate('25-12-2026', now: now), DateTime(2026, 12, 25));
     });
 
     test('tanggal yang sudah lewat tanpa "bulan ini" menjadi bulan depan', () {
       expect(parseDueDate('tanggal 10', now: now), DateTime(2026, 12, 10));
-      expect(parseDueDate('tanggal 10 bulan ini', now: now),
-          DateTime(2026, 11, 10));
+      expect(
+        parseDueDate('tanggal 10 bulan ini', now: now),
+        DateTime(2026, 11, 10),
+      );
     });
 
     test('mengabaikan angka yang bukan tanggal', () {
@@ -82,8 +87,10 @@ void main() {
         parseSchedule('rapat jam 7 malam', now: now),
         DateTime(2026, 11, 19, 19, 0),
       );
-      expect(parseSchedule('kumpulkan besok', now: now),
-          DateTime(2026, 11, 20, 23, 59));
+      expect(
+        parseSchedule('kumpulkan besok', now: now),
+        DateTime(2026, 11, 20, 23, 59),
+      );
       expect(
         parseSchedule(
           'kumpulkan besok',
@@ -112,7 +119,11 @@ void main() {
 
     test('jam default bisa diganti jam sekarang', () {
       expect(
-        parseSchedule('kumpulkan besok', now: now, useCurrentTimeAsDefault: true),
+        parseSchedule(
+          'kumpulkan besok',
+          now: now,
+          useCurrentTimeAsDefault: true,
+        ),
         DateTime(2026, 11, 20, 14, 1),
       );
       expect(
@@ -162,12 +173,12 @@ void main() {
     test('format jam dengan detik dari Gemini tetap terbaca', () {
       expect(
         resolveAiDueDateTime(
-          aiDate: '2026-11-22',
+          aiDate: '2026-11-23',
           aiTime: '08:00:00',
           sourceText: 'senin depan kuis',
           now: now,
         ),
-        DateTime(2026, 11, 22, 8, 0),
+        DateTime(2026, 11, 23, 8, 0),
       );
     });
 
@@ -240,10 +251,7 @@ void main() {
     });
 
     test('null jika tidak ada informasi jadwal sama sekali', () {
-      expect(
-        resolveAiDueDateTime(sourceText: 'beli sabun', now: now),
-        isNull,
-      );
+      expect(resolveAiDueDateTime(sourceText: 'beli sabun', now: now), isNull);
     });
 
     test('jadwal tanpa tanggal/jam memakai hari ini pada jam sekarang', () {
@@ -283,6 +291,37 @@ void main() {
         ),
         DateTime(2026, 11, 25, 9, 15),
       );
+    });
+
+    test('hari ini Sabtu, "tugas grafkom hari senin" menghasilkan Senin yang akan datang', () {
+      final DateTime saturday = DateTime(2026, 12, 5, 23, 20);
+      expect(
+        parseDueDate('tugas grafkom hari senin', now: saturday),
+        DateTime(2026, 12, 7),
+      );
+      expect(
+        parseDueDate('rapat sabtu depan', now: saturday),
+        DateTime(2026, 12, 12),
+      );
+      expect(
+        parseDueDate('hari sabtu ini', now: saturday),
+        DateTime(2026, 12, 5),
+      );
+      expect(
+        parseDueDate("kumpul tugas jum'at", now: saturday),
+        DateTime(2026, 12, 11),
+      );
+    });
+
+    test('buildWibCalendarContext memuat nama hari WIB dan peta 7 hari ke depan', () {
+      final String ctx = buildWibCalendarContext(
+        now: DateTime(2026, 12, 5, 23, 22),
+      );
+      expect(ctx, contains('WIB / UTC+7'));
+      expect(ctx, contains('Sabtu, 2026-12-05 pukul 23:22'));
+      expect(ctx, contains('- Besok (Minggu): 2026-12-06'));
+      expect(ctx, contains('- Lusa (Senin): 2026-12-07'));
+      expect(ctx, contains('- Sabtu depan: 2026-12-12'));
     });
   });
 

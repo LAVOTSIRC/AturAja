@@ -8,6 +8,10 @@ import '../data/id_generator.dart';
 import '../data/models.dart';
 import '../providers/app_provider.dart';
 import '../services/brain_dump_ai_service.dart';
+import '../services/brain_dump/brain_dump_models.dart';
+import '../services/brain_dump/brain_dump_pipeline.dart';
+import '../services/brain_dump/brain_dump_validator.dart';
+import '../services/brain_dump/temporal_resolver.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
@@ -459,9 +463,15 @@ class _BrainDumpFinanceScreenState extends State<BrainDumpFinanceScreen> {
     }
 
     // Item Tugas / Jadwal
-    final DateTime due = dueDateForBrainDump(
+    final TemporalResolution temporal = TemporalResolver.reconcileWithAi(
+      sourceText: source,
       aiDate: item.dueDate,
       aiTime: item.dueTime,
+      context: TemporalContext.task,
+    );
+    final DateTime due = dueDateForBrainDump(
+      aiDate: temporal.isoDate ?? item.dueDate,
+      aiTime: temporal.hhmm ?? item.dueTime,
       sourceText: source,
     );
     final String isoDate =
@@ -487,14 +497,15 @@ class _BrainDumpFinanceScreenState extends State<BrainDumpFinanceScreen> {
           : matched.join(', ');
     }
 
-    final String finalTitle = sanitizedTitle.isEmpty
-        ? 'Tugas $category'
-        : '${sanitizedTitle[0].toUpperCase()}${sanitizedTitle.substring(1)}';
-    final String deadlineText = formatDeadline(due);
-    final String sanitizedDesc = sanitizeBrainDumpText(item.description ?? '');
-    final String description = sanitizedDesc.isNotEmpty
-        ? sanitizedDesc
-        : 'Jadwal $finalTitle pada ${deadlineText.toLowerCase()}.';
+    final String finalTitle = BrainDumpValidator.cleanTitle(
+      sanitizedTitle.isEmpty ? item.title : sanitizedTitle,
+      isTask: true,
+      fallbackCategory: category,
+    );
+    final String? description = BrainDumpValidator.cleanDescription(
+      sanitizeBrainDumpText(item.description ?? ''),
+      finalTitle,
+    );
 
     return BrainDumpItem(
       type: item.type == BrainDumpItemType.schedule
@@ -507,6 +518,9 @@ class _BrainDumpFinanceScreenState extends State<BrainDumpFinanceScreen> {
       dueTime: hmTime,
     );
   }
+
+  BrainDumpConversationState _conversationState =
+      const BrainDumpConversationState();
 
   Future<void> _processBrainDump() async {
     final String text = dumpController.text.trim();
@@ -522,16 +536,48 @@ class _BrainDumpFinanceScreenState extends State<BrainDumpFinanceScreen> {
       hasPreview = false;
     });
 
-    List<BrainDumpItem> items = <BrainDumpItem>[];
-    bool usedLocal = false;
-    try {
-      items = (await BrainDumpAiService().parse(text))
-          .map(_normalizeItem)
-          .toList();
-    } catch (_) {
-      // Parser lokal juga menangani daftar jika Gemini gagal atau kosong.
-    }
+    final AppProvider? app = context.read<AppProvider?>();
+    final BrainDumpPipeline pipeline = BrainDumpPipeline(
+      aiCaller: (String prompt, {String? contextBlock}) =>
+          BrainDumpAiService().parse(prompt, contextBlock: contextBlock),
+    );
+    final BrainDumpPipelineResult result = await pipeline.process(
+      input: text,
+      state: _conversationState,
+      existingTasks: app?.tasks ?? const <TaskItem>[],
+      existingTransactions: app?.transactions ?? const <TransactionItem>[],
+      currentBalance: app?.balance,
+    );
     if (!mounted) return;
+    _conversationState = result.nextState;
+
+    // Jika hasil berupa blokir keamanan, pertanyaan/simulasi, atau negasi,
+    // tampilkan respons asisten natural secara langsung tanpa mutasi DB.
+    if (result.draftItems.isEmpty &&
+        (result.blockedBySecurity ||
+            result.actions.any(
+              (BrainDumpAction a) =>
+                  a.intent == BrainDumpIntent.query ||
+                  a.status == BrainDumpActionStatus.unsupported ||
+                  a.intent == BrainDumpIntent.noop,
+            ))) {
+      setState(() {
+        isProcessing = false;
+        parsedItems = <BrainDumpItem>[];
+        hasPreview = false;
+        if (result.blockedBySecurity) {
+          errorMessage = result.assistantMessage;
+        } else {
+          infoMessage = result.assistantMessage;
+        }
+      });
+      return;
+    }
+
+    List<BrainDumpItem> items = result.usedAi
+        ? result.draftItems.map(_normalizeItem).toList()
+        : <BrainDumpItem>[];
+    bool usedLocal = false;
     if (items.isEmpty) {
       items = _localItems(text);
       usedLocal = items.isNotEmpty;
@@ -545,6 +591,10 @@ class _BrainDumpFinanceScreenState extends State<BrainDumpFinanceScreen> {
             'Tidak ada transaksi, tugas, atau jadwal yang terdeteksi.';
       } else if (usedLocal) {
         infoMessage = 'Periksa hasil pembacaan lokal sebelum menyimpan.';
+      } else if (result.needsClarification) {
+        infoMessage = result.clarificationQuestion;
+      } else {
+        infoMessage = result.assistantMessage;
       }
     });
   }
@@ -799,7 +849,6 @@ class _BrainDumpFinanceScreenState extends State<BrainDumpFinanceScreen> {
           '${due.month.toString().padLeft(2, '0')}-'
           '${due.day.toString().padLeft(2, '0')}';
       final String hmTime = formatDueTimeLabel(due);
-      final String deadlineLabel = formatDeadline(due);
 
       items.add(
         BrainDumpItem(
@@ -810,8 +859,7 @@ class _BrainDumpFinanceScreenState extends State<BrainDumpFinanceScreen> {
               ? BrainDumpItemType.schedule
               : BrainDumpItemType.task,
           title: title,
-          description:
-              'Jadwal ${title.toLowerCase()} pada ${deadlineLabel.toLowerCase()}.',
+          description: null,
           category: category,
           dueDate: isoDate,
           dueTime: hmTime,

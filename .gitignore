@@ -34,6 +34,7 @@ migrate_working_dir/
 .pub-cache/
 .pub/
 /build/
+/android/build/
 /coverage/
 
 # NOTE: pubspec.lock is intentionally NOT ignored. For Flutter *applications*
@@ -69,6 +70,31 @@ key.properties
 .env.*
 *.env
 /env.json
+*.pem
+*.key
+*.cer
+*.crt
+*.mobileprovision
+*firebase-adminsdk*.json
+*service-account*.json
+*serviceAccount*.json
+
+# Firebase CLI / emulator cache & debug logs.
+.firebase/
+firebase-debug.log*
+firestore-debug.log*
+ui-debug.log*
+
+# Release binaries & local test dependencies.
+*.apk
+*.aab
+*.ipa
+/test/rules/node_modules/
+
+# Temporary / scratch files.
+*.bak
+*.tmp
+scratch_*
 
 # Firebase project configuration is environment-specific and may contain
 # API keys / OAuth client IDs. Ask the project owner for these files.

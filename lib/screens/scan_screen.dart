@@ -18,6 +18,7 @@ import '../theme/app_typography.dart';
 import '../theme/theme_scope.dart';
 import '../utils/expense_categories.dart';
 import '../utils/format.dart';
+import '../utils/snackbar_helper.dart';
 import 'finance_screen.dart';
 import '../widgets/common.dart';
 
@@ -82,6 +83,7 @@ class _ScanScreenState extends State<ScanScreen>
   final ReceiptOcrService _ocrService = ReceiptOcrService();
   bool isProcessing = false;
   bool _isCameraInitializing = false;
+  bool _cameraPermissionDenied = false;
   String? errorMessage;
   String? _receiptImagePath;
   ReceiptOcrResult? _ocrResult;
@@ -90,6 +92,8 @@ class _ScanScreenState extends State<ScanScreen>
 
   final List<_EditableItem> _editableItems = [];
   String? _processingStatus;
+  bool _isOcrRunning = false;
+  bool _hasCompletedScan = false;
   bool _showAccuracyWarning = false;
   bool _usedLocalFallback = false;
   bool _isGuardrailError = false;
@@ -138,14 +142,23 @@ class _ScanScreenState extends State<ScanScreen>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
-      unawaited(_releaseCamera());
-    } else if (state == AppLifecycleState.resumed && step == _ScanStep.scan) {
+      // Jangan membatalkan inisialisasi yang sedang menunggu dialog izin OS.
+      if (_cameraController != null) {
+        unawaited(_releaseCamera());
+      }
+    } else if (state == AppLifecycleState.resumed &&
+        step == _ScanStep.scan &&
+        !_cameraPermissionDenied &&
+        !_isCameraInitializing &&
+        _cameraController == null) {
       unawaited(_initializeCamera());
     }
   }
 
   Future<void> _initializeCamera() async {
-    if (_isCameraInitializing || _cameraController != null) {
+    if (_isCameraInitializing ||
+        _cameraController != null ||
+        _cameraPermissionDenied) {
       return;
     }
     final int session = ++_cameraSession;
@@ -173,13 +186,14 @@ class _ScanScreenState extends State<ScanScreen>
       if (!mounted || session != _cameraSession) {
         return;
       }
+      if (error.permissionDenied) {
+        _handleCameraPermissionDenied(error);
+        return;
+      }
       setState(() {
         _isCameraInitializing = false;
         errorMessage = error.message;
       });
-      if (error.permanentlyDenied) {
-        _showCameraSettingsAction();
-      }
     } catch (_) {
       if (!mounted || session != _cameraSession) {
         return;
@@ -190,6 +204,22 @@ class _ScanScreenState extends State<ScanScreen>
             'Kamera gagal dibuka. Pastikan izin kamera aktif lalu coba lagi.';
       });
     }
+  }
+
+  void _handleCameraPermissionDenied(ReceiptCameraException error) {
+    _cameraPermissionDenied = true;
+    _isCameraInitializing = false;
+    isProcessing = false;
+    if (error.permanentlyDenied) {
+      _showCameraSettingsAction();
+    } else {
+      showInfoSnackBar(context, error.message);
+    }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) {
+        unawaited(Navigator.of(context).maybePop());
+      }
+    });
   }
 
   Future<void> _releaseCamera() async {
@@ -227,14 +257,11 @@ class _ScanScreenState extends State<ScanScreen>
     if (!mounted) {
       return;
     }
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(
-        content: const Text('Izin kamera diblokir permanen.'),
-        action: SnackBarAction(
-          label: 'Pengaturan',
-          onPressed: ReceiptCamera.openSettings,
-        ),
-      ),
+    showActionSnackBar(
+      context,
+      message: 'Izin kamera diblokir permanen.',
+      actionLabel: 'Pengaturan',
+      onAction: ReceiptCamera.openSettings,
     );
   }
 
@@ -308,30 +335,56 @@ class _ScanScreenState extends State<ScanScreen>
     return total + (item.isDiscount ? -amount : amount);
   });
 
-  Future<void> _runOcrOnPath(String imagePath) async {
-    if (!mounted || _processingStatus != null) return;
-    setState(() {
-      _processingStatus = 'Menganalisis struk...';
-      _isGuardrailError = false;
-      _showAccuracyWarning = false;
-      _usedLocalFallback = false;
-      errorMessage = null;
-    });
+  void _preparePendingScanState({String? imagePath}) {
+    final List<_EditableItem> previous = List<_EditableItem>.of(_editableItems);
+    _editableItems.clear();
+    if (previous.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        for (final _EditableItem item in previous) {
+          item.dispose();
+        }
+      });
+    }
+    if (imagePath != null) {
+      _receiptImagePath = imagePath;
+    }
+    _ocrResult = null;
+    merchantController.text = '';
+    dateController.text = '';
+    _isOcrRunning = true;
+    _hasCompletedScan = false;
+    _processingStatus = 'Menganalisis struk...';
+    _isGuardrailError = false;
+    _showAccuracyWarning = false;
+    _usedLocalFallback = false;
+    errorMessage = null;
+  }
+
+  Future<void> _runOcrOnPath(
+    String imagePath, {
+    bool alreadyPrepared = false,
+  }) async {
+    if (!mounted) return;
+    if (!alreadyPrepared) {
+      if (_isOcrRunning) return;
+      setState(_preparePendingScanState);
+    }
 
     try {
-      final ReceiptOcrResult result =
-          await _ocrService.scanReceiptImage(imagePath);
+      final ReceiptOcrResult result = await _ocrService.scanReceiptImage(
+        imagePath,
+      );
       if (!mounted) return;
 
       setState(() {
         _populateEditableItems(result);
         merchantController.text = result.merchant;
-        dateController.text = result.date == null
-            ? ''
-            : _isoDate(result.date!);
+        dateController.text = result.date == null ? '' : _isoDate(result.date!);
         _ocrResult = result;
         _showAccuracyWarning = _ocrService.isResultSuspicious(result);
         _usedLocalFallback = result.usedLocalFallback;
+        _isOcrRunning = false;
+        _hasCompletedScan = true;
         _processingStatus = null;
         errorMessage = null;
       });
@@ -339,12 +392,16 @@ class _ScanScreenState extends State<ScanScreen>
       if (!mounted) return;
       setState(() {
         errorMessage = error.message;
+        _isOcrRunning = false;
+        _hasCompletedScan = true;
         _processingStatus = null;
         _isGuardrailError = error.isGuardrailError;
       });
     } catch (error) {
       if (!mounted) return;
       setState(() {
+        _isOcrRunning = false;
+        _hasCompletedScan = true;
         _processingStatus = null;
         errorMessage = 'Struk gagal dianalisis. Coba pindai ulang foto.';
       });
@@ -354,7 +411,7 @@ class _ScanScreenState extends State<ScanScreen>
 
   Future<void> _retryOcr() async {
     final String? path = _receiptImagePath;
-    if (path == null || isProcessing || _processingStatus != null) return;
+    if (path == null || isProcessing || _isOcrRunning) return;
     if (_editableItems.isNotEmpty) {
       final bool? confirmed = await showDialog<bool>(
         context: context,
@@ -414,20 +471,21 @@ class _ScanScreenState extends State<ScanScreen>
       _scanLineController.stop();
       setState(() {
         isProcessing = false;
-        _receiptImagePath = path;
+        _preparePendingScanState(imagePath: path);
         step = _ScanStep.confirm;
       });
       await _releaseCamera();
-      await _runOcrOnPath(path);
+      await _runOcrOnPath(path, alreadyPrepared: true);
     } on ReceiptCameraException catch (error) {
       if (!mounted) return;
+      if (error.permissionDenied) {
+        _handleCameraPermissionDenied(error);
+        return;
+      }
       setState(() {
         isProcessing = false;
         errorMessage = error.message;
       });
-      if (error.permanentlyDenied) {
-        _showCameraSettingsAction();
-      }
     } catch (_) {
       if (!mounted) return;
       setState(() {
@@ -452,11 +510,11 @@ class _ScanScreenState extends State<ScanScreen>
       _scanLineController.stop();
       setState(() {
         isProcessing = false;
-        _receiptImagePath = path;
+        _preparePendingScanState(imagePath: path);
         step = _ScanStep.confirm;
       });
       await _releaseCamera();
-      await _runOcrOnPath(path);
+      await _runOcrOnPath(path, alreadyPrepared: true);
     } on ReceiptCameraException catch (error) {
       if (mounted) {
         setState(() {
@@ -465,10 +523,11 @@ class _ScanScreenState extends State<ScanScreen>
         });
       }
     } catch (error) {
+      debugPrint('Foto dari galeri gagal diproses: $error');
       if (mounted) {
         setState(() {
           isProcessing = false;
-          errorMessage = 'Foto dari galeri tidak dapat diproses: $error';
+          errorMessage = 'Foto dari galeri tidak dapat diproses. Silakan pilih foto lain.';
         });
       }
     }
@@ -510,7 +569,7 @@ class _ScanScreenState extends State<ScanScreen>
     }
 
     final List<({String label, int amount, String category, bool isCharge})>
-        nonDiscountItems = [];
+    nonDiscountItems = [];
     int totalDiscount = 0;
 
     for (final (index, item) in _editableItems.indexed) {
@@ -549,8 +608,7 @@ class _ScanScreenState extends State<ScanScreen>
 
     // Distribusikan diskon secara proporsional ke item produk agar tidak ada
     // TransactionItem bernominal positif yang masuk ke totalIncome.
-    final List<int> netAmounts =
-        nonDiscountItems.map((e) => e.amount).toList();
+    final List<int> netAmounts = nonDiscountItems.map((e) => e.amount).toList();
 
     if (totalDiscount > 0) {
       final List<int> productIndices = [
@@ -566,8 +624,9 @@ class _ScanScreenState extends State<ScanScreen>
         (sum, idx) => sum + netAmounts[idx],
       );
       final int maxRemovable = targetSum - targetIndices.length;
-      final int discountToApply =
-          totalDiscount > maxRemovable ? (maxRemovable > 0 ? maxRemovable : 0) : totalDiscount;
+      final int discountToApply = totalDiscount > maxRemovable
+          ? (maxRemovable > 0 ? maxRemovable : 0)
+          : totalDiscount;
 
       int remainingDiscount = discountToApply;
       if (targetSum > 0 && discountToApply > 0) {
@@ -580,7 +639,9 @@ class _ScanScreenState extends State<ScanScreen>
             cut = (discountToApply * netAmounts[idx] / targetSum).round();
           }
           final int maxCutForItem = netAmounts[idx] - 1;
-          final int safeCut = cut.clamp(0, maxCutForItem).clamp(0, remainingDiscount);
+          final int safeCut = cut
+              .clamp(0, maxCutForItem)
+              .clamp(0, remainingDiscount);
           netAmounts[idx] -= safeCut;
           remainingDiscount -= safeCut;
         }
@@ -591,7 +652,9 @@ class _ScanScreenState extends State<ScanScreen>
             if (remainingDiscount <= 0) break;
             final int maxCut = netAmounts[idx] - 1;
             if (maxCut > 0) {
-              final int take = remainingDiscount > maxCut ? maxCut : remainingDiscount;
+              final int take = remainingDiscount > maxCut
+                  ? maxCut
+                  : remainingDiscount;
               netAmounts[idx] -= take;
               remainingDiscount -= take;
             }
@@ -602,8 +665,9 @@ class _ScanScreenState extends State<ScanScreen>
 
     final String time = TimeOfDay.now().format(context);
     final String finalDate = date.isEmpty ? _isoDate(DateTime.now()) : date;
-    final String? persistedImagePath =
-        await _persistReceiptImage(_receiptImagePath);
+    final String? persistedImagePath = await _persistReceiptImage(
+      _receiptImagePath,
+    );
     if (!mounted) return;
 
     final List<TransactionItem> transactions;
@@ -611,8 +675,7 @@ class _ScanScreenState extends State<ScanScreen>
       final int netTotal = netAmounts.fold<int>(0, (sum, amt) => sum + amt);
       if (netTotal <= 0 || netTotal > kMaxTransactionAmount) {
         setState(
-          () => errorMessage =
-              'Total transaksi tidak valid. Periksa kembali daftar item dan diskon.',
+          () => errorMessage = 'Total transaksi tidak valid. Periksa kembali daftar item dan diskon.',
         );
         return;
       }
@@ -686,6 +749,8 @@ class _ScanScreenState extends State<ScanScreen>
       _ocrResult = null;
       merchantController.text = '';
       dateController.text = '';
+      _isOcrRunning = false;
+      _hasCompletedScan = false;
       _processingStatus = null;
       _showAccuracyWarning = false;
       _usedLocalFallback = false;
@@ -793,8 +858,8 @@ class _ScanScreenState extends State<ScanScreen>
           Expanded(
             child: Text(
               _ocrResult?.fallbackReason ??
-                  'Gemini sedang tidak tersedia, struk dibaca dengan parser '
-                      'lokal. Periksa kembali daftar item dan nominal sebelum menyimpan.',
+                  'Layanan pembacaan otomatis sedang tidak tersedia, struk dibaca '
+                      'dalam mode offline. Periksa kembali daftar item dan nominal sebelum menyimpan.',
               style: AppTypography.caption(c.blue),
             ),
           ),
@@ -1173,7 +1238,11 @@ class _ScanScreenState extends State<ScanScreen>
     final CameraController? controller = _cameraController;
     if (controller == null || !controller.value.isInitialized) return;
     unawaited(
-      ReceiptCamera.setFocusAndExposure(controller, localPosition, _previewSize),
+      ReceiptCamera.setFocusAndExposure(
+        controller,
+        localPosition,
+        _previewSize,
+      ),
     );
     _focusTimer?.cancel();
     setState(() => _focusPoint = localPosition);
@@ -1401,7 +1470,9 @@ class _ScanScreenState extends State<ScanScreen>
                     onPressed: _toggleTorch,
                     tooltip: _isTorchOn ? 'Matikan flash' : 'Nyalakan flash',
                     icon: Icon(
-                      _isTorchOn ? Icons.flash_on_rounded : Icons.flash_off_rounded,
+                      _isTorchOn
+                          ? Icons.flash_on_rounded
+                          : Icons.flash_off_rounded,
                       color: _isTorchOn ? c.warning : Colors.white,
                     ),
                     style: IconButton.styleFrom(
@@ -1513,7 +1584,7 @@ class _ScanScreenState extends State<ScanScreen>
                           _isCameraInitializing
                               ? 'Menyiapkan kamera...'
                               : (_processingStatus ??
-                                    'Menganalisis struk dengan Gemini AI...'),
+                                    'Menganalisis struk...'),
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 13,
@@ -1619,6 +1690,11 @@ class _ScanScreenState extends State<ScanScreen>
   }
 
   Widget _confirmBodyContent(AppColors c) {
+    final bool isScanning =
+        _isOcrRunning || _processingStatus != null || !_hasCompletedScan;
+    final bool isReceiptDetected =
+        !_isGuardrailError && _ocrResult?.hasFinancialInfo == true;
+
     return SingleChildScrollView(
       padding: const EdgeInsets.fromLTRB(
         AppSpacing.md,
@@ -1629,14 +1705,14 @@ class _ScanScreenState extends State<ScanScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (_processingStatus != null) _buildOcrLoadingBanner(c),
-          if (_usedLocalFallback && _processingStatus == null) ...[
+          if (isScanning) _buildOcrLoadingBanner(c),
+          if (!isScanning && _usedLocalFallback) ...[
             _buildLocalFallbackBanner(c),
           ],
-          if (_showAccuracyWarning && _processingStatus == null) ...[
+          if (!isScanning && _showAccuracyWarning) ...[
             _buildAccuracyWarningBanner(c),
           ],
-          if (_isGuardrailError && _processingStatus == null) ...[
+          if (!isScanning && _isGuardrailError) ...[
             _buildGuardrailErrorBanner(c),
           ],
           if (_receiptImagePath != null &&
@@ -1662,231 +1738,240 @@ class _ScanScreenState extends State<ScanScreen>
             ),
             const SizedBox(height: AppSpacing.sm),
           ],
-          AppCard(
-            padding: const EdgeInsets.fromLTRB(
-              AppSpacing.md,
-              AppSpacing.sm,
-              AppSpacing.md,
-              AppSpacing.sm,
-            ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Container(
-                      width: AppSpacing.iconSmall,
-                      height: AppSpacing.iconSmall,
-                      decoration: BoxDecoration(
-                        color: _ocrResult?.hasFinancialInfo == true
-                            ? c.success
-                            : c.warning,
-                        shape: BoxShape.circle,
-                      ),
-                      child: Icon(
-                        _ocrResult?.hasFinancialInfo == true
-                            ? Icons.check
-                            : Icons.priority_high_rounded,
-                        size: AppSpacing.sm,
-                        color: c.onAccent,
-                      ),
-                    ),
-                    const SizedBox(width: AppSpacing.xs),
-                    Expanded(
-                      child: Text(
-                        _ocrResult?.hasFinancialInfo == true
-                            ? 'Foto struk berhasil diambil'
-                            : 'Informasi struk tidak terdeteksi — silakan periksa manual',
-                        style: AppTypography.meta(
-                          _ocrResult?.hasFinancialInfo == true
-                              ? c.success
-                              : c.warning,
-                        ).copyWith(fontWeight: FontWeight.w600),
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: AppSpacing.sm),
-                Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.sm,
-                    vertical: AppSpacing.xs,
-                  ),
-                  decoration: BoxDecoration(
-                    color: c.surfaceHigh,
-                    borderRadius: BorderRadius.circular(AppSpacing.sm),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+          if (isScanning)
+            AppCard(
+              padding: const EdgeInsets.all(AppSpacing.md),
+              child: Text(
+                'Sedang membaca rincian struk belanja dari foto. Mohon tunggu sebentar...',
+                style: AppTypography.caption(c.textSub),
+              ),
+            )
+          else ...[
+            AppCard(
+              padding: const EdgeInsets.fromLTRB(
+                AppSpacing.md,
+                AppSpacing.sm,
+                AppSpacing.md,
+                AppSpacing.sm,
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Row(
                     children: [
-                      Text(
-                        '${merchantController.text.trim().isEmpty ? 'STRUK BELANJA' : merchantController.text.trim().toUpperCase()} · ${dateController.text}',
-                        style: AppTypography.mono(c.textSub),
-                      ),
-                      ..._buildReceiptItemLines(c),
-                      Padding(
-                        padding: const EdgeInsets.only(top: AppSpacing.xxs),
-                        child: Container(
-                          height: AppSpacing.xxs,
-                          color: c.border,
+                      Container(
+                        width: AppSpacing.iconSmall,
+                        height: AppSpacing.iconSmall,
+                        decoration: BoxDecoration(
+                          color: isReceiptDetected ? c.success : c.warning,
+                          shape: BoxShape.circle,
+                        ),
+                        child: Icon(
+                          isReceiptDetected
+                              ? Icons.check
+                              : Icons.priority_high_rounded,
+                          size: AppSpacing.sm,
+                          color: c.onAccent,
                         ),
                       ),
-                      Padding(
-                        padding: const EdgeInsets.only(top: AppSpacing.xxs),
+                      const SizedBox(width: AppSpacing.xs),
+                      Expanded(
                         child: Text(
-                          'TOTAL .............. '
-                          '${_formatReceiptAmount(_ocrResult?.total ?? 0)}',
-                          style: AppTypography.mono(c.text)
-                              .copyWith(fontWeight: FontWeight.w600),
+                          isReceiptDetected
+                              ? 'Foto struk berhasil diambil'
+                              : 'Informasi struk tidak terdeteksi — silakan periksa manual',
+                          style: AppTypography.meta(
+                            isReceiptDetected ? c.success : c.warning,
+                          ).copyWith(fontWeight: FontWeight.w600),
                         ),
                       ),
                     ],
                   ),
-                ),
-                const SizedBox(height: AppSpacing.sm),
-              ],
-            ),
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          Text(
-            'Periksa nama, nominal, dan kategori. Setiap item akan dicatat sebagai transaksi tersendiri.',
-            style: AppTypography.micro(c.textMuted),
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          AbsorbPointer(
-            absorbing: _processingStatus != null,
-            child: _buildEditableItemsSection(c),
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          TextField(
-            controller: merchantController,
-            onChanged: (_) => setState(() => errorMessage = null),
-            textCapitalization: TextCapitalization.words,
-            style: AppTypography.body(c.text),
-            decoration: InputDecoration(
-              labelText: 'Nama toko / merchant',
-              hintText: 'Contoh: Indomaret',
-              filled: true,
-              fillColor: c.surface,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppSpacing.sm),
-                borderSide: BorderSide(color: c.borderAccent, width: 1.5),
+                  const SizedBox(height: AppSpacing.sm),
+                  Container(
+                    width: double.infinity,
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: AppSpacing.sm,
+                      vertical: AppSpacing.xs,
+                    ),
+                    decoration: BoxDecoration(
+                      color: c.surfaceHigh,
+                      borderRadius: BorderRadius.circular(AppSpacing.sm),
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          '${merchantController.text.trim().isEmpty ? 'STRUK BELANJA' : merchantController.text.trim().toUpperCase()} · ${dateController.text}',
+                          style: AppTypography.mono(c.textSub),
+                        ),
+                        ..._buildReceiptItemLines(c),
+                        Padding(
+                          padding: const EdgeInsets.only(top: AppSpacing.xxs),
+                          child: Container(
+                            height: AppSpacing.xxs,
+                            color: c.border,
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.only(top: AppSpacing.xxs),
+                          child: Text(
+                            'TOTAL .............. '
+                            '${_formatReceiptAmount(_ocrResult?.total ?? 0)}',
+                            style: AppTypography.mono(c.text)
+                                .copyWith(fontWeight: FontWeight.w600),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: AppSpacing.sm),
+                ],
               ),
             ),
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          TextField(
-            controller: dateController,
-            onChanged: (_) => _clearError(),
-            style: AppTypography.body(c.text),
-            decoration: InputDecoration(
-              labelText: 'Tanggal transaksi',
-              hintText: 'Contoh: 2026-11-27',
-              filled: true,
-              fillColor: c.surface,
-              border: OutlineInputBorder(
-                borderRadius: BorderRadius.circular(AppSpacing.sm),
-                borderSide: BorderSide(color: c.borderAccent, width: 1.5),
-              ),
-            ),
-          ),
-          const SizedBox(height: AppSpacing.sm),
-          Container(
-            decoration: BoxDecoration(
-              color: c.surface,
-              borderRadius: BorderRadius.circular(AppSpacing.sm),
-              border: Border.all(color: c.border),
-            ),
-            child: SwitchListTile.adaptive(
-              value: _combineIntoSingleTransaction,
-              onChanged: _processingStatus == null
-                  ? (bool value) => setState(
-                      () => _combineIntoSingleTransaction = value,
-                    )
-                  : null,
-              contentPadding: const EdgeInsets.symmetric(
-                horizontal: AppSpacing.sm,
-                vertical: 2,
-              ),
-              title: Text(
-                'Gabung jadi 1 transaksi di riwayat',
-                style: AppTypography.label(c.text)
-                    .copyWith(fontWeight: FontWeight.w600),
-              ),
-              subtitle: Text(
-                _combineIntoSingleTransaction
-                    ? 'Dicatat 1 baris (${merchantController.text.trim().isEmpty ? 'Belanja Struk' : merchantController.text.trim()}) • Rp${_formatReceiptAmount(_previewTotal)}'
-                    : 'Setiap item dicatat terpisah di riwayat',
-                style: AppTypography.caption(c.textMuted),
-              ),
-            ),
-          ),
-          if (errorMessage != null && !_isGuardrailError) ...[
             const SizedBox(height: AppSpacing.sm),
-            AppErrorMessage(message: errorMessage!),
-          ],
-          const SizedBox(height: AppSpacing.sm),
-          if (isProcessing)
-            AppProcessingState(message: 'Menyimpan transaksi...', color: c.blue)
-          else
-            SizedBox(
-              width: double.infinity,
-              child: PressableScale(
-                onTap: _processingStatus != null ? null : _confirmScan,
-                semanticLabel: 'Konfirmasi dan catat hasil pemindaian',
-                tooltip: 'Konfirmasi transaksi',
-                child: Container(
-                  constraints: const BoxConstraints(
-                    minHeight: AppSpacing.target,
+            Text(
+              'Periksa nama, nominal, dan kategori. Setiap item akan dicatat sebagai transaksi tersendiri.',
+              style: AppTypography.micro(c.textMuted),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            _buildEditableItemsSection(c),
+            const SizedBox(height: AppSpacing.sm),
+            TextField(
+              controller: merchantController,
+              onChanged: (_) => setState(() => errorMessage = null),
+              textCapitalization: TextCapitalization.words,
+              style: AppTypography.body(c.text),
+              decoration: InputDecoration(
+                labelText: 'Nama toko / merchant',
+                hintText: 'Contoh: Indomaret',
+                filled: true,
+                fillColor: c.surface,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppSpacing.sm),
+                  borderSide: BorderSide(color: c.borderAccent, width: 1.5),
+                ),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            TextField(
+              controller: dateController,
+              onChanged: (_) => _clearError(),
+              style: AppTypography.body(c.text),
+              decoration: InputDecoration(
+                labelText: 'Tanggal transaksi',
+                hintText: 'Contoh: 2026-11-27',
+                filled: true,
+                fillColor: c.surface,
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(AppSpacing.sm),
+                  borderSide: BorderSide(color: c.borderAccent, width: 1.5),
+                ),
+              ),
+            ),
+            const SizedBox(height: AppSpacing.sm),
+            Container(
+              decoration: BoxDecoration(
+                color: c.surface,
+                borderRadius: BorderRadius.circular(AppSpacing.sm),
+                border: Border.all(color: c.border),
+              ),
+              child: Material(
+                type: MaterialType.transparency,
+                child: SwitchListTile.adaptive(
+                  value: _combineIntoSingleTransaction,
+                  onChanged: (bool value) =>
+                      setState(() => _combineIntoSingleTransaction = value),
+                  contentPadding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.sm,
+                    vertical: 2,
                   ),
-                  alignment: Alignment.center,
-                  decoration: BoxDecoration(
-                    color: c.blue,
-                    borderRadius: BorderRadius.circular(AppSpacing.sm),
+                  title: Text(
+                    'Gabung jadi 1 transaksi di riwayat',
+                    style: AppTypography.label(c.text)
+                        .copyWith(fontWeight: FontWeight.w600),
                   ),
-                  child: Text(
-                    'Konfirmasi & Catat',
-                    style: AppTypography.button(c.onAccent),
+                  subtitle: Text(
+                    _combineIntoSingleTransaction
+                        ? 'Dicatat 1 baris (${merchantController.text.trim().isEmpty ? 'Belanja Struk' : merchantController.text.trim()}) • Rp${_formatReceiptAmount(_previewTotal)}'
+                        : 'Setiap item dicatat terpisah di riwayat',
+                    style: AppTypography.caption(c.textMuted),
                   ),
                 ),
               ),
             ),
-          const SizedBox(height: AppSpacing.xs),
-          SizedBox(
-            width: double.infinity,
-            child: TextButton(
-              onPressed: isProcessing || _processingStatus != null
-                  ? null
-                  : _scanAgain,
-              style: TextButton.styleFrom(
-                minimumSize: const Size(AppSpacing.target, AppSpacing.target),
-                padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+            if (errorMessage != null && !_isGuardrailError) ...[
+              const SizedBox(height: AppSpacing.sm),
+              AppErrorMessage(message: errorMessage!),
+            ],
+            const SizedBox(height: AppSpacing.sm),
+            if (isProcessing)
+              AppProcessingState(
+                message: 'Menyimpan transaksi...',
+                color: c.blue,
+              )
+            else
+              SizedBox(
+                width: double.infinity,
+                child: PressableScale(
+                  onTap: _confirmScan,
+                  semanticLabel: 'Konfirmasi dan catat hasil pemindaian',
+                  tooltip: 'Konfirmasi transaksi',
+                  child: Container(
+                    constraints: const BoxConstraints(
+                      minHeight: AppSpacing.target,
+                    ),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: c.blue,
+                      borderRadius: BorderRadius.circular(AppSpacing.sm),
+                    ),
+                    child: Text(
+                      'Konfirmasi & Catat',
+                      style: AppTypography.button(c.onAccent),
+                    ),
+                  ),
+                ),
               ),
-              child: Text(
-                'Ambil atau Pilih Foto Baru',
-                style: AppTypography.label(c.textSub),
-              ),
-            ),
-          ),
-          if (_receiptImagePath != null) ...[
             const SizedBox(height: AppSpacing.xs),
             SizedBox(
               width: double.infinity,
-              child: OutlinedButton.icon(
-                onPressed: _processingStatus != null ? null : _retryOcr,
-                icon: const Icon(
-                  Icons.refresh_rounded,
-                  size: AppSpacing.iconSmall,
-                ),
-                label: const Text('Scan Ulang Foto Ini'),
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: c.blue,
-                  side: BorderSide(color: c.blue.withValues(alpha: 0.5)),
+              child: TextButton(
+                onPressed: isProcessing ? null : _scanAgain,
+                style: TextButton.styleFrom(
                   minimumSize: const Size(AppSpacing.target, AppSpacing.target),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.md,
+                  ),
+                ),
+                child: Text(
+                  'Ambil atau Pilih Foto Baru',
+                  style: AppTypography.label(c.textSub),
                 ),
               ),
             ),
+            if (_receiptImagePath != null) ...[
+              const SizedBox(height: AppSpacing.xs),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: _retryOcr,
+                  icon: const Icon(
+                    Icons.refresh_rounded,
+                    size: AppSpacing.iconSmall,
+                  ),
+                  label: const Text('Scan Ulang Foto Ini'),
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: c.blue,
+                    side: BorderSide(color: c.blue.withValues(alpha: 0.5)),
+                    minimumSize: const Size(
+                      AppSpacing.target,
+                      AppSpacing.target,
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ],
         ],
       ),

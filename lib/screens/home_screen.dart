@@ -4,6 +4,7 @@ import 'package:firebase_ai/firebase_ai.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../utils/snackbar_helper.dart';
 import '../data/models.dart';
 import '../data/roasting_intensity.dart';
 import '../data/roasting_notification.dart';
@@ -154,8 +155,7 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   void _showMessage(String message) {
-    ScaffoldMessenger.maybeOf(context)
-        ?.showSnackBar(SnackBar(content: Text(message)));
+    showInfoSnackBar(context, message);
   }
 
   Future<void> _showRoasting(AppProvider app) async {
@@ -231,6 +231,7 @@ class _HomeScreenState extends State<HomeScreen> {
     final List<TransactionItem> recent = app.recentTransactions
         .take(3)
         .toList();
+    final int hiddenRecentCount = app.transactions.length - recent.length;
     final EdgeInsets pagePadding = Responsive.pagePadding(context);
     final List<TaskItem> urgentTasks = app.urgentTasks;
 
@@ -403,10 +404,8 @@ class _HomeScreenState extends State<HomeScreen> {
                                     ),
                                     const SizedBox(height: AppSpacing.xxs),
                                     Text(
-                                      urgentTasks
-                                          .take(2)
-                                          .map((TaskItem task) => task.title)
-                                          .join(' ? '),
+                                      '${urgentTasks.take(2).map((TaskItem task) => task.title).join(' • ')}'
+                                      '${urgentTasks.length > 2 ? ' (+${urgentTasks.length - 2} lainnya)' : ''}',
                                       maxLines: 2,
                                       overflow: TextOverflow.ellipsis,
                                       style: AppTypography.meta(c.onAlert)
@@ -442,7 +441,9 @@ class _HomeScreenState extends State<HomeScreen> {
                         Row(
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
-                            const SectionLabel('Transaksi Hari Ini'),
+                            const Expanded(
+                              child: SectionLabel('Transaksi Hari Ini'),
+                            ),
                             SizedBox(
                               height: AppSpacing.target,
                               child: TextButton(
@@ -489,22 +490,68 @@ class _HomeScreenState extends State<HomeScreen> {
                           )
                         else
                           Column(
-                            children: recent
-                                .map(
-                                  (TransactionItem t) => Padding(
-                                    padding: const EdgeInsets.only(
-                                      bottom: AppSpacing.xs,
-                                    ),
-                                    child: PressableScale(
-                                      onTap: () => _showTransactionDetail(t),
-                                      semanticLabel:
-                                          'Detail transaksi ${t.label}',
-                                      tooltip: 'Lihat detail',
-                                      child: _TransactionRow(t: t),
+                            children: [
+                              ...recent.map(
+                                (TransactionItem t) => Padding(
+                                  padding: const EdgeInsets.only(
+                                    bottom: AppSpacing.xs,
+                                  ),
+                                  child: PressableScale(
+                                    onTap: () => _showTransactionDetail(t),
+                                    semanticLabel:
+                                        'Detail transaksi ${t.label}',
+                                    tooltip: 'Lihat detail',
+                                    child: _TransactionRow(t: t),
+                                  ),
+                                ),
+                              ),
+                              if (hiddenRecentCount > 0)
+                                Padding(
+                                  padding: const EdgeInsets.only(
+                                    top: AppSpacing.xxs,
+                                  ),
+                                  child: PressableScale(
+                                    onTap: widget.onViewFinance,
+                                    semanticLabel:
+                                        'Lihat $hiddenRecentCount transaksi lainnya di Keuangan',
+                                    tooltip: 'Lihat semua transaksi',
+                                    child: AppCard(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: AppSpacing.md,
+                                        vertical: AppSpacing.sm,
+                                      ),
+                                      background: c.surface,
+                                      borderColor: c.border.withValues(
+                                        alpha: 0.55,
+                                      ),
+                                      child: Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          Flexible(
+                                            child: Text(
+                                              '+$hiddenRecentCount transaksi lainnya · Lihat semua',
+                                              overflow: TextOverflow.ellipsis,
+                                              maxLines: 1,
+                                              style: AppTypography.caption(
+                                                c.blue,
+                                              ).copyWith(
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: AppSpacing.xxs),
+                                          Icon(
+                                            Icons.arrow_forward_rounded,
+                                            size: AppSpacing.iconSmall,
+                                            color: c.blue,
+                                          ),
+                                        ],
+                                      ),
                                     ),
                                   ),
-                                )
-                                .toList(),
+                                ),
+                            ],
                           ),
                       ],
                     ),
@@ -627,17 +674,18 @@ class _TransactionRow extends StatelessWidget {
                   style: AppTypography.label(c.text),
                 ),
                 const SizedBox(height: AppSpacing.xxs),
-                Row(
+                Wrap(
+                  spacing: AppSpacing.xs,
+                  runSpacing: AppSpacing.xxs,
+                  crossAxisAlignment: WrapCrossAlignment.center,
                   children: [
                     Text(t.time, style: AppTypography.caption(c.textMuted)),
-                    if (t.consumtive) ...[
-                      const SizedBox(width: AppSpacing.xs),
+                    if (t.consumtive)
                       Pill(
                         text: 'konsumtif',
                         color: c.warning,
                         background: c.warningDim,
                       ),
-                    ],
                   ],
                 ),
               ],
@@ -845,10 +893,9 @@ class _TransactionDetailSheet extends StatelessWidget {
                   child: PressableScale(
                     onTap: () {
                       Navigator.of(context).pop();
-                      ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                        const SnackBar(
-                          content: Text('Fitur edit tersedia di tab Keuangan.'),
-                        ),
+                      showInfoSnackBar(
+                        context,
+                        'Fitur edit tersedia di tab Keuangan.',
                       );
                     },
                     semanticLabel: 'Edit transaksi',
