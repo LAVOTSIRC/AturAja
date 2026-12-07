@@ -431,10 +431,7 @@ class _QuickAddModalState extends State<QuickAddModal> {
                   color: c.blue,
                   borderRadius: BorderRadius.circular(AppSpacing.sm),
                 ),
-                child: Text(
-                  'Selesai',
-                  style: AppTypography.button(c.onAccent),
-                ),
+                child: Text('Selesai', style: AppTypography.button(c.onAccent)),
               ),
             ),
           ),

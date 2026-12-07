@@ -31,3 +31,18 @@ String? validatePasswordConfirmation(String? value, String password) {
   }
   return null;
 }
+
+String? validateBudgetLimit(String? value) {
+  final String rawValue = value?.trim() ?? '';
+  if (rawValue.isEmpty) {
+    return 'Limit anggaran tidak boleh kosong.';
+  }
+  final int? amount = int.tryParse(rawValue);
+  if (amount == null) {
+    return 'Masukkan limit berupa angka yang valid.';
+  }
+  if (amount < 0) {
+    return 'Target anggaran tidak boleh negatif.';
+  }
+  return null;
+}

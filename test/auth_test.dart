@@ -442,45 +442,52 @@ void main() {
         ProfileData.nameFromEmail('siti_rahma-putri@kampus.id'),
         'Siti Rahma Putri',
       );
-      expect(
-        ProfileData.nameFromEmail('ahmad+test@gmail.com'),
-        'Ahmad',
-      );
+      expect(ProfileData.nameFromEmail('ahmad+test@gmail.com'), 'Ahmad');
       expect(ProfileData.nameFromEmail(''), '');
     });
 
-    test('syncProfileWithAuthEmail mengganti profil kosong dan placeholder Zidan', () {
-      final AppProvider app = AppProvider.inMemory(
-        profile: ProfileData.initial,
-        activeUserId: 'google-uid',
-      );
-      addTearDown(app.dispose);
+    test(
+      'syncProfileWithAuthEmail mengganti profil kosong dan placeholder Zidan',
+      () {
+        final AppProvider app = AppProvider.inMemory(
+          profile: ProfileData.initial,
+          activeUserId: 'google-uid',
+        );
+        addTearDown(app.dispose);
 
-      final bool changed = app.syncProfileWithAuthEmail('dewi.lestari@gmail.com');
+        final bool changed = app.syncProfileWithAuthEmail(
+          'dewi.lestari@gmail.com',
+        );
 
-      expect(changed, isTrue);
-      expect(app.profile.email, 'dewi.lestari@gmail.com');
-      expect(app.profile.fullName, 'Dewi Lestari');
-      expect(app.profile.avatarLabel, 'DL');
-    });
+        expect(changed, isTrue);
+        expect(app.profile.email, 'dewi.lestari@gmail.com');
+        expect(app.profile.fullName, 'Dewi Lestari');
+        expect(app.profile.avatarLabel, 'DL');
+      },
+    );
 
-    test('syncProfileWithAuthEmail mempertahankan nama yang sudah diubah user', () {
-      final AppProvider app = AppProvider.inMemory(
-        profile: const ProfileData(
-          fullName: 'Dewi Kustom',
-          email: 'dewi.lestari@gmail.com',
-          avatarLabel: 'DK',
-        ),
-        activeUserId: 'google-uid',
-      );
-      addTearDown(app.dispose);
+    test(
+      'syncProfileWithAuthEmail mempertahankan nama yang sudah diubah user',
+      () {
+        final AppProvider app = AppProvider.inMemory(
+          profile: const ProfileData(
+            fullName: 'Dewi Kustom',
+            email: 'dewi.lestari@gmail.com',
+            avatarLabel: 'DK',
+          ),
+          activeUserId: 'google-uid',
+        );
+        addTearDown(app.dispose);
 
-      final bool changed = app.syncProfileWithAuthEmail('dewi.lestari@gmail.com');
+        final bool changed = app.syncProfileWithAuthEmail(
+          'dewi.lestari@gmail.com',
+        );
 
-      expect(changed, isFalse);
-      expect(app.profile.fullName, 'Dewi Kustom');
-      expect(app.profile.email, 'dewi.lestari@gmail.com');
-    });
+        expect(changed, isFalse);
+        expect(app.profile.fullName, 'Dewi Kustom');
+        expect(app.profile.email, 'dewi.lestari@gmail.com');
+      },
+    );
   });
 
   group('Reset & ganti kata sandi', () {

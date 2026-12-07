@@ -418,7 +418,13 @@ class AppProcessingState extends StatelessWidget {
               ),
             ),
             const SizedBox(width: AppSpacing.xs),
-            Text(message, style: AppTypography.label(c.textSub)),
+            Flexible(
+              child: Text(
+                message,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.label(c.textSub),
+              ),
+            ),
           ],
         ),
       ),
