@@ -1,6 +1,8 @@
 // Basic smoke test for the AturAja app: verifies the splash screen shows
 // the app name on launch.
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:provider/provider.dart';
@@ -329,6 +331,13 @@ void main() {
     expect(find.text('Tugas berhasil ditambahkan.'), findsOneWidget);
     await tester.tap(find.byTooltip('Tugas'));
     await tester.pumpAndSettle();
+    if (find.text('Submit laporan').evaluate().isEmpty) {
+      await tester.drag(
+        find.byType(CustomScrollView).first,
+        const Offset(0, -300),
+      );
+      await tester.pumpAndSettle();
+    }
     expect(find.text('Submit laporan'), findsOneWidget);
   });
 
@@ -1236,10 +1245,14 @@ void main() {
     expect(find.text('Program Studi'), findsNothing);
     expect(find.text('Username'), findsOneWidget);
     expect(find.text('Email'), findsOneWidget);
+    expect(find.text('Email akun tidak dapat diubah.'), findsOneWidget);
     expect(find.text('Password Baru (Opsional)'), findsOneWidget);
 
+    // Email bersifat read-only / tidak dapat diedit
+    final TextField emailField = tester.widget<TextField>(fields.at(1));
+    expect(emailField.enabled, isFalse);
+
     await tester.enterText(fields.at(0), '');
-    await tester.enterText(fields.at(1), 'bukan-email');
     await tester.enterText(fields.at(2), '123');
     tester.testTextInput.hide();
     await tester.pumpAndSettle();
@@ -1248,11 +1261,9 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Username tidak boleh kosong.'), findsOneWidget);
-    expect(find.text('Masukkan format email yang valid.'), findsOneWidget);
     expect(find.text('Password minimal 6 karakter.'), findsOneWidget);
 
     await tester.enterText(fields.at(0), 'Budi Santoso');
-    await tester.enterText(fields.at(1), 'budi@aturaja.id');
     await tester.enterText(fields.at(2), 'rahasia123');
     tester.testTextInput.hide();
     await tester.pumpAndSettle();
@@ -1261,7 +1272,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Budi Santoso'), findsOneWidget);
-    expect(find.text('budi@aturaja.id'), findsOneWidget);
+    expect(find.text(ProfileData.initial.email), findsOneWidget);
     expect(find.text('BS'), findsOneWidget);
     expect(find.text('Profil berhasil diperbarui.'), findsOneWidget);
   });
@@ -1482,14 +1493,18 @@ void main() {
   testWidgets(
     'Scan struk from gallery loads OCR result via debugPickGalleryOverride',
     (WidgetTester tester) async {
-      ReceiptCamera.debugPickGalleryOverride = () async => 'gallery-receipt.jpg';
-      ReceiptOcrService.debugScanImageOverride = (_) async => const ReceiptOcrResult(
-        merchant: 'Alfamart',
-        total: 12000,
-        date: null,
-        items: <ReceiptItem>[ReceiptItem(name: 'Air Mineral', amount: 12000)],
-        rawText: 'ALFAMART',
-      );
+      ReceiptCamera.debugPickGalleryOverride = () async =>
+          'gallery-receipt.jpg';
+      ReceiptOcrService.debugScanImageOverride = (_) async =>
+          const ReceiptOcrResult(
+            merchant: 'Alfamart',
+            total: 12000,
+            date: null,
+            items: <ReceiptItem>[
+              ReceiptItem(name: 'Air Mineral', amount: 12000),
+            ],
+            rawText: 'ALFAMART',
+          );
       addTearDown(() {
         ReceiptCamera.debugPickGalleryOverride = null;
         ReceiptOcrService.debugScanImageOverride = null;
@@ -1511,6 +1526,90 @@ void main() {
   );
 
   testWidgets(
+    'Scan struk hides receipt-not-detected warning while scanning and shows it only after non-receipt result',
+    (WidgetTester tester) async {
+      ReceiptCamera.debugCaptureOverride = () async => 'pending-receipt.jpg';
+      Completer<ReceiptOcrResult> scanCompleter = Completer<ReceiptOcrResult>();
+      ReceiptOcrService.debugScanImageOverride = (_) => scanCompleter.future;
+      addTearDown(() {
+        ReceiptCamera.debugCaptureOverride = null;
+        ReceiptOcrService.debugScanImageOverride = null;
+      });
+
+      await pumpApp(tester);
+      await tester.tap(find.text('Scan Struk'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 400));
+
+      await tester.tap(find.byTooltip('Ambil foto'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 300));
+
+      // Selama scanning masih berlangsung, pemberitahuan gagal TIDAK boleh muncul
+      expect(find.text('Pratinjau Struk'), findsOneWidget);
+      expect(find.text('Menganalisis struk...'), findsOneWidget);
+      expect(
+        find.text('Informasi struk tidak terdeteksi — silakan periksa manual'),
+        findsNothing,
+      );
+      expect(
+        find.text('Gambar bukan struk atau tidak terbaca'),
+        findsNothing,
+      );
+
+      // Selesaikan scan dengan skenario BUKAN struk
+      scanCompleter.completeError(
+        const ReceiptOcrException(
+          'Gambar tidak memuat struk belanja, melainkan keyboard dan layar laptop.',
+          isGuardrailError: true,
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Setelah scan selesai dan hasilnya bukan struk, barulah pemberitahuan muncul
+      expect(find.text('Menganalisis struk...'), findsNothing);
+      expect(
+        find.text('Gambar bukan struk atau tidak terbaca'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('Informasi struk tidak terdeteksi — silakan periksa manual'),
+        findsOneWidget,
+      );
+
+      // Jika scan ulang menghasilkan struk valid, pemberitahuan hilang saat scan & diganti status sukses
+      scanCompleter = Completer<ReceiptOcrResult>();
+      ReceiptOcrService.debugScanImageOverride = (_) => scanCompleter.future;
+      final Finder retry = find.text('Scan Ulang Foto Ini');
+      await tester.ensureVisible(retry);
+      await tester.tap(retry);
+      await tester.pump();
+
+      expect(
+        find.text('Informasi struk tidak terdeteksi — silakan periksa manual'),
+        findsNothing,
+      );
+
+      scanCompleter.complete(
+        const ReceiptOcrResult(
+          merchant: 'Indomaret',
+          total: 15000,
+          date: null,
+          items: <ReceiptItem>[ReceiptItem(name: 'Roti', amount: 15000)],
+          rawText: 'INDOMARET\nTOTAL 15000',
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Foto struk berhasil diambil'), findsOneWidget);
+      expect(
+        find.text('Informasi struk tidak terdeteksi — silakan periksa manual'),
+        findsNothing,
+      );
+    },
+  );
+
+  testWidgets(
     'Manually adding an expense from Finance updates totals and history',
     (WidgetTester tester) async {
       final AppProvider app = await pumpApp(
@@ -1524,7 +1623,10 @@ void main() {
 
       expect(find.text('Tambah Pengeluaran'), findsOneWidget);
 
-      final Finder fields = find.byType(TextField);
+      final Finder fields = find.descendant(
+        of: find.byType(BottomSheet),
+        matching: find.byType(TextField),
+      );
       await tester.enterText(fields.at(0), '25000');
       expect(find.text('25.000'), findsOneWidget);
       await tester.enterText(fields.at(1), 'Jajan sore');
@@ -1537,6 +1639,16 @@ void main() {
       expect(app.transactions.first.amount, -25000);
       expect(app.transactions.first.cat, 'food');
       expect(find.textContaining('dicatat'), findsOneWidget);
+      await tester.scrollUntilVisible(
+        find.text('Jajan sore'),
+        200,
+        scrollable: find
+            .descendant(
+              of: find.byType(FinanceScreen),
+              matching: find.byType(Scrollable),
+            )
+            .first,
+      );
       expect(find.text('Jajan sore'), findsOneWidget);
     },
   );

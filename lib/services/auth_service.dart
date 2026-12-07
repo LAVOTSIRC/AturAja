@@ -207,10 +207,7 @@ class FirebaseAuthService implements AuthService {
     } on firebase.FirebaseAuthException catch (error) {
       if (error.code == 'wrong-password' ||
           error.code == 'invalid-credential') {
-        throw const AuthFailure(
-          'wrong-password',
-          'Kata sandi saat ini salah.',
-        );
+        throw const AuthFailure('wrong-password', 'Kata sandi saat ini salah.');
       }
       throw _mapFirebaseException(error);
     }
@@ -299,7 +296,7 @@ class FirebaseAuthService implements AuthService {
       'weak-password' =>
         'Kata sandi terlalu lemah. Gunakan minimal 6 karakter.',
       'operation-not-allowed' =>
-        'Metode masuk ini belum diaktifkan di Firebase Console.',
+        'Metode masuk ini sedang tidak tersedia saat ini.',
       'too-many-requests' =>
         'Terlalu banyak percobaan masuk. Coba lagi beberapa saat lagi.',
       'network-request-failed' =>

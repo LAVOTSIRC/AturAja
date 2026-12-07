@@ -295,7 +295,9 @@ class ProfileData {
       return '';
     }
     final int atIndex = trimmed.indexOf('@');
-    final String rawLocal = atIndex >= 0 ? trimmed.substring(0, atIndex) : trimmed;
+    final String rawLocal = atIndex >= 0
+        ? trimmed.substring(0, atIndex)
+        : trimmed;
     final String withoutTag = rawLocal.split('+').first;
     final List<String> parts = withoutTag
         .split(RegExp(r'[._\-\s]+'))
@@ -340,6 +342,41 @@ class ProfileData {
     );
   }
 
+  /// Melengkapi email, nama, dan inisial yang masih kosong atau masih berisi
+  /// placeholder [initial] dengan data dari email akun autentikasi.
+  ///
+  /// Data yang sudah diisi pengguna tidak ditimpa. Mengembalikan objek yang
+  /// sama jika [authEmail] kosong.
+  ProfileData reconciledWithAuthEmail(String? authEmail) {
+    final String normalizedAuthEmail = authEmail?.trim() ?? '';
+    if (normalizedAuthEmail.isEmpty) {
+      return this;
+    }
+    final bool isDifferentFromInitial =
+        normalizedAuthEmail.toLowerCase() != initial.email.toLowerCase();
+    final bool hasPlaceholderEmail =
+        email.trim().toLowerCase() == initial.email.toLowerCase() &&
+        isDifferentFromInitial;
+    final bool hasPlaceholderName =
+        fullName.trim() == initial.fullName && isDifferentFromInitial;
+
+    final String nextEmail = (email.trim().isEmpty || hasPlaceholderEmail)
+        ? normalizedAuthEmail
+        : email.trim();
+    final String nextName = (fullName.trim().isEmpty || hasPlaceholderName)
+        ? nameFromEmail(nextEmail)
+        : fullName.trim();
+    final String nextAvatar =
+        (avatarLabel.trim().isEmpty || nextName != fullName)
+        ? initialsFromName(nextName)
+        : avatarLabel.trim();
+    return copyWith(
+      fullName: nextName,
+      email: nextEmail,
+      avatarLabel: nextAvatar,
+    );
+  }
+
   ProfileData copyWith({
     String? fullName,
     String? email,
@@ -367,9 +404,7 @@ class ProfileData {
   factory ProfileData.fromJson(Map<String, dynamic> json) {
     return ProfileData(
       fullName:
-          (json['fullName'] as String?) ??
-          (json['username'] as String?) ??
-          '',
+          (json['fullName'] as String?) ?? (json['username'] as String?) ?? '',
       email: json['email'] as String? ?? '',
       nim: json['nim'] as String? ?? '',
       program: json['program'] as String? ?? '',

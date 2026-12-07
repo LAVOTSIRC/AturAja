@@ -40,7 +40,8 @@ class _NotificationDiagnosticsScreenState
   bool? _notificationsEnabled;
   bool? _canExactAlarms;
   List<AndroidNotificationChannel>? _channels;
-  List<PendingNotificationRequest> _pendingRequests = <PendingNotificationRequest>[];
+  List<PendingNotificationRequest> _pendingRequests =
+      <PendingNotificationRequest>[];
 
   // Roasting AI testing state
   RoastingIntensity _testIntensity = RoastingIntensity.seimbang;
@@ -58,8 +59,9 @@ class _NotificationDiagnosticsScreenState
   }
 
   LocalNotificationService? _getService(BuildContext context) {
-    final AppNotificationService? service =
-        context.read<AppProvider>().notifications;
+    final AppNotificationService? service = context
+        .read<AppProvider>()
+        .notifications;
     if (service is LocalNotificationService) {
       return service;
     }
@@ -104,14 +106,17 @@ class _NotificationDiagnosticsScreenState
     final LocalNotificationService? service = _getService(context);
     if (service == null) return;
     final bool granted = await service.requestPermissions();
-    _setMessage(granted ? 'Izin notifikasi diberikan.' : 'Izin notifikasi ditolak.');
+    _setMessage(
+      granted ? 'Izin notifikasi diberikan.' : 'Izin notifikasi ditolak.',
+    );
     await _refreshStatus();
   }
 
   Future<void> _requestExactAlarmPermission() async {
     final LocalNotificationService? service = _getService(context);
     if (service == null) return;
-    final bool alreadyGranted = await service.requestExactAlarmPermissionIfNeeded();
+    final bool alreadyGranted = await service
+        .requestExactAlarmPermissionIfNeeded();
     if (alreadyGranted) {
       _setMessage('Izin exact alarm sudah aktif.');
     } else {
@@ -153,8 +158,10 @@ class _NotificationDiagnosticsScreenState
       deadline: '7 menit lagi',
     );
 
-    final DateTime? reminderTime =
-        LocalNotificationService.reminderTimeFor(debugTask, now);
+    final DateTime? reminderTime = LocalNotificationService.reminderTimeFor(
+      debugTask,
+      now,
+    );
     final int notifId = taskNotificationId(debugTask.id);
 
     try {
@@ -183,7 +190,11 @@ class _NotificationDiagnosticsScreenState
     await _refreshStatus();
   }
 
-  Future<void> _testBudgetAlert({required int threshold, required int spent, required int limit}) async {
+  Future<void> _testBudgetAlert({
+    required int threshold,
+    required int spent,
+    required int limit,
+  }) async {
     final LocalNotificationService? service = _getService(context);
     if (service == null) return;
 
@@ -209,13 +220,11 @@ class _NotificationDiagnosticsScreenState
         : 'Pengeluaran Rp$spent telah mencapai 80% dari limit Rp$limit.';
 
     try {
-      await service.showBudgetAlert(
-        id: notifId,
-        title: title,
-        body: body,
-      );
+      await service.showBudgetAlert(id: notifId, title: title, body: body);
       await prefs.setInt(debugKey, threshold);
-      _setMessage('✓ Budget Alert $threshold% berhasil dikirim (ID: $notifId).');
+      _setMessage(
+        '✓ Budget Alert $threshold% berhasil dikirim (ID: $notifId).',
+      );
     } catch (e) {
       _setMessage('Gagal mengirim Budget Alert $threshold%: $e', isError: true);
     }
@@ -239,16 +248,17 @@ class _NotificationDiagnosticsScreenState
     });
 
     try {
-      final RoastingNotificationGenerator gen = generator ?? RoastingAiService();
-      final RoastingNotificationMessage result =
-          await gen.generateDeadlineNotification(
-        intensity: _testIntensity,
-        taskTitle: 'Laporan Tugas Akhir',
-        dueAt: DateTime.now().add(const Duration(minutes: 5)),
-        remaining: const Duration(minutes: 5),
-        recentMessages: const <String>[],
-        userName: app.profile.fullName,
-      );
+      final RoastingNotificationGenerator gen =
+          generator ?? RoastingAiService();
+      final RoastingNotificationMessage result = await gen
+          .generateDeadlineNotification(
+            intensity: _testIntensity,
+            taskTitle: 'Laporan Tugas Akhir',
+            dueAt: DateTime.now().add(const Duration(minutes: 5)),
+            remaining: const Duration(minutes: 5),
+            recentMessages: const <String>[],
+            userName: app.profile.fullName,
+          );
 
       setState(() {
         _generatedRoastText = result.body;
@@ -256,7 +266,7 @@ class _NotificationDiagnosticsScreenState
         _isGenerating = false;
       });
       _setMessage(
-        '✓ Roasting berhasil digenerate (${result.generatedByAi ? "Gemini AI" : "Fallback Lokal"}).',
+        '✓ Roasting berhasil dibuat (${result.generatedByAi ? "AI" : "Mode Offline"}).',
       );
     } catch (e) {
       setState(() {
@@ -336,7 +346,7 @@ class _NotificationDiagnosticsScreenState
 
       _setMessage(
         '✓ Notifikasi $category terkirim (ID: $notifId)!\n'
-        'Sumber: ${msg.generatedByAi ? "Gemini AI" : "Fallback Lokal"}\n'
+        'Sumber: ${msg.generatedByAi ? "AI" : "Mode Offline"}\n'
         'Pesan: "${msg.body}"',
       );
     } catch (e) {
@@ -352,7 +362,9 @@ class _NotificationDiagnosticsScreenState
       return Scaffold(
         appBar: AppBar(title: const Text('Diagnostics')),
         body: const Center(
-          child: Text('Halaman ini hanya tersedia pada mode debug (kDebugMode).'),
+          child: Text(
+            'Halaman ini hanya tersedia pada mode debug (kDebugMode).',
+          ),
         ),
       );
     }
@@ -395,7 +407,9 @@ class _NotificationDiagnosticsScreenState
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
                         Icon(
-                          _isError ? Icons.error_outline : Icons.check_circle_outline,
+                          _isError
+                              ? Icons.error_outline
+                              : Icons.check_circle_outline,
                           color: _isError ? Colors.red : Colors.green,
                         ),
                         const SizedBox(width: AppSpacing.sm),
@@ -403,7 +417,9 @@ class _NotificationDiagnosticsScreenState
                           child: Text(
                             _statusMessage!,
                             style: TextStyle(
-                              color: _isError ? Colors.red.shade900 : Colors.green.shade900,
+                              color: _isError
+                                  ? Colors.red.shade900
+                                  : Colors.green.shade900,
                               fontSize: 13,
                               fontWeight: FontWeight.w500,
                             ),
@@ -420,27 +436,66 @@ class _NotificationDiagnosticsScreenState
                 AppCard(
                   child: Column(
                     children: [
-                      _buildInfoRow('LocalNotificationService', _isInitialized == true ? 'Terinisialisasi ✓' : 'Belum Terinisialisasi ✗', isOk: _isInitialized == true),
+                      _buildInfoRow(
+                        'LocalNotificationService',
+                        _isInitialized == true
+                            ? 'Terinisialisasi ✓'
+                            : 'Belum Terinisialisasi ✗',
+                        isOk: _isInitialized == true,
+                      ),
                       const Divider(height: 1),
-                      _buildInfoRow('Izin Notifikasi OS', _notificationsEnabled == true ? 'Diizinkan ✓' : 'Ditolak / Belum Ada ✗', isOk: _notificationsEnabled == true),
+                      _buildInfoRow(
+                        'Izin Notifikasi OS',
+                        _notificationsEnabled == true
+                            ? 'Diizinkan ✓'
+                            : 'Ditolak / Belum Ada ✗',
+                        isOk: _notificationsEnabled == true,
+                      ),
                       const Divider(height: 1),
-                      _buildInfoRow('Izin Exact Alarm', _canExactAlarms == true ? 'Diizinkan (Exact) ✓' : 'Tidak Tersedia (Inexact Mode) ⚠️', isOk: _canExactAlarms == true),
+                      _buildInfoRow(
+                        'Izin Exact Alarm',
+                        _canExactAlarms == true
+                            ? 'Diizinkan (Exact) ✓'
+                            : 'Tidak Tersedia (Inexact Mode) ⚠️',
+                        isOk: _canExactAlarms == true,
+                      ),
                       const Divider(height: 1),
-                      _buildInfoRow('Mode Penjadwalan', _canExactAlarms == true ? 'Exact (Presisi)' : 'Inexact (Fallback)', isOk: _canExactAlarms == true),
+                      _buildInfoRow(
+                        'Mode Penjadwalan',
+                        _canExactAlarms == true
+                            ? 'Exact (Presisi)'
+                            : 'Inexact (Fallback)',
+                        isOk: _canExactAlarms == true,
+                      ),
                       const Divider(height: 1),
-                      _buildInfoRow('Zona Waktu Perangkat', '${now.timeZoneName} (UTC$tzOffsetStr)'),
+                      _buildInfoRow(
+                        'Zona Waktu Perangkat',
+                        '${now.timeZoneName} (UTC$tzOffsetStr)',
+                      ),
                       const Divider(height: 1),
-                      _buildInfoRow('Zona Waktu Scheduling', '${tz.local.name} (Valid IANA ✓)'),
+                      _buildInfoRow(
+                        'Zona Waktu Scheduling',
+                        '${tz.local.name} (Valid IANA ✓)',
+                      ),
                       const Divider(height: 1),
-                      _buildInfoRow('Waktu Lokal Sekarang', '${now.hour.toString().padLeft(2, "0")}:${now.minute.toString().padLeft(2, "0")}:${now.second.toString().padLeft(2, "0")} WIB/Lokal'),
+                      _buildInfoRow(
+                        'Waktu Lokal Sekarang',
+                        '${now.hour.toString().padLeft(2, "0")}:${now.minute.toString().padLeft(2, "0")}:${now.second.toString().padLeft(2, "0")} WIB/Lokal',
+                      ),
                       if (_channels != null) ...[
                         const Divider(height: 1),
                         _buildInfoRow(
                           'Notification Channels',
                           _channels!.isEmpty
                               ? 'Belum ada channel terdaftar'
-                              : _channels!.map((c) => '${c.name} (${c.importance.name})').join(', '),
-                          isOk: _channels!.any((c) => c.id == 'aturaja_reminders'),
+                              : _channels!
+                                    .map(
+                                      (c) => '${c.name} (${c.importance.name})',
+                                    )
+                                    .join(', '),
+                          isOk: _channels!.any(
+                            (c) => c.id == 'aturaja_reminders',
+                          ),
                         ),
                       ],
                       const SizedBox(height: AppSpacing.sm),
@@ -448,8 +503,14 @@ class _NotificationDiagnosticsScreenState
                         children: [
                           Expanded(
                             child: OutlinedButton.icon(
-                              icon: const Icon(Icons.notifications_active, size: 16),
-                              label: const Text('Minta Izin Notif', style: TextStyle(fontSize: 12)),
+                              icon: const Icon(
+                                Icons.notifications_active,
+                                size: 16,
+                              ),
+                              label: const Text(
+                                'Minta Izin Notif',
+                                style: TextStyle(fontSize: 12),
+                              ),
                               onPressed: _requestNotificationPermission,
                             ),
                           ),
@@ -457,7 +518,10 @@ class _NotificationDiagnosticsScreenState
                           Expanded(
                             child: OutlinedButton.icon(
                               icon: const Icon(Icons.alarm, size: 16),
-                              label: const Text('Minta Exact Alarm', style: TextStyle(fontSize: 12)),
+                              label: const Text(
+                                'Minta Exact Alarm',
+                                style: TextStyle(fontSize: 12),
+                              ),
                               onPressed: _requestExactAlarmPermission,
                             ),
                           ),
@@ -469,7 +533,10 @@ class _NotificationDiagnosticsScreenState
                 const SizedBox(height: AppSpacing.lg),
 
                 // 2. TOMBOL PENGUJIAN NOTIFIKASI LANGSUNG & DEADLINE
-                _buildSectionHeader('2. Pengujian Notifikasi Nyata', theme.blue),
+                _buildSectionHeader(
+                  '2. Pengujian Notifikasi Nyata',
+                  theme.blue,
+                ),
                 AppCard(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -486,9 +553,13 @@ class _NotificationDiagnosticsScreenState
                       ),
                       const Divider(height: 24),
                       ElevatedButton.icon(
-                        style: ElevatedButton.styleFrom(backgroundColor: theme.blue),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: theme.blue,
+                        ),
                         icon: const Icon(Icons.timer),
-                        label: const Text('Jadwalkan Test Deadline (2 Menit Lagi)'),
+                        label: const Text(
+                          'Jadwalkan Test Deadline (2 Menit Lagi)',
+                        ),
                         onPressed: _testScheduleDeadline,
                       ),
                       const SizedBox(height: AppSpacing.xs),
@@ -499,7 +570,10 @@ class _NotificationDiagnosticsScreenState
                       const SizedBox(height: AppSpacing.xs),
                       OutlinedButton.icon(
                         icon: const Icon(Icons.cancel, color: Colors.red),
-                        label: const Text('Batalkan Test Deadline', style: TextStyle(color: Colors.red)),
+                        label: const Text(
+                          'Batalkan Test Deadline',
+                          style: TextStyle(color: Colors.red),
+                        ),
                         onPressed: _cancelTestDeadline,
                       ),
                     ],
@@ -508,29 +582,45 @@ class _NotificationDiagnosticsScreenState
                 const SizedBox(height: AppSpacing.lg),
 
                 // 3. PENGUJIAN BUDGET ALERT
-                _buildSectionHeader('3. Pengujian Budget Alert (Data Simulasi)', theme.blue),
+                _buildSectionHeader(
+                  '3. Pengujian Budget Alert (Data Simulasi)',
+                  theme.blue,
+                ),
                 AppCard(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       Text(
                         'Status Penanda Debug: ${_debugBudgetThresholdSent != null ? "$_debugBudgetThresholdSent% terkirim" : "Belum ada penanda"}',
-                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                        ),
                       ),
                       const SizedBox(height: AppSpacing.sm),
                       Row(
                         children: [
                           Expanded(
                             child: ElevatedButton(
-                              onPressed: () => _testBudgetAlert(threshold: 80, spent: 80000, limit: 100000),
+                              onPressed: () => _testBudgetAlert(
+                                threshold: 80,
+                                spent: 80000,
+                                limit: 100000,
+                              ),
                               child: const Text('Test Budget 80%'),
                             ),
                           ),
                           const SizedBox(width: AppSpacing.sm),
                           Expanded(
                             child: ElevatedButton(
-                              style: ElevatedButton.styleFrom(backgroundColor: Colors.deepOrange),
-                              onPressed: () => _testBudgetAlert(threshold: 100, spent: 100000, limit: 100000),
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: Colors.deepOrange,
+                              ),
+                              onPressed: () => _testBudgetAlert(
+                                threshold: 100,
+                                spent: 100000,
+                                limit: 100000,
+                              ),
                               child: const Text('Test Budget 100%'),
                             ),
                           ),
@@ -544,7 +634,7 @@ class _NotificationDiagnosticsScreenState
                       ),
                       const SizedBox(height: AppSpacing.xs),
                       const Text(
-                        'Pengujian menggunakan SharedPreferences terisolasi (debug) tanpa mengubah pengeluaran asli pengguna.',
+                        'Pengujian menggunakan penyimpanan terisolasi tanpa mengubah pengeluaran asli pengguna.',
                         style: TextStyle(fontSize: 11, color: Colors.grey),
                       ),
                     ],
@@ -553,18 +643,45 @@ class _NotificationDiagnosticsScreenState
                 const SizedBox(height: AppSpacing.lg),
 
                 // 4. PENGUJIAN ROASTING AI
-                _buildSectionHeader('4. Pengujian Roasting AI (Gemini)', theme.blue),
+                _buildSectionHeader(
+                  '4. Pengujian Roasting AI',
+                  theme.blue,
+                ),
                 AppCard(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
-                      const Text('Pilih Intensitas Roasting:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      const Text(
+                        'Pilih Intensitas Roasting:',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                        ),
+                      ),
                       const SizedBox(height: AppSpacing.xs),
                       SegmentedButton<RoastingIntensity>(
                         segments: const [
-                          ButtonSegment(value: RoastingIntensity.santai, label: Text('Santai', style: TextStyle(fontSize: 12))),
-                          ButtonSegment(value: RoastingIntensity.seimbang, label: Text('Seimbang', style: TextStyle(fontSize: 12))),
-                          ButtonSegment(value: RoastingIntensity.pedas, label: Text('Pedas', style: TextStyle(fontSize: 12))),
+                          ButtonSegment(
+                            value: RoastingIntensity.santai,
+                            label: Text(
+                              'Santai',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                          ButtonSegment(
+                            value: RoastingIntensity.seimbang,
+                            label: Text(
+                              'Seimbang',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
+                          ButtonSegment(
+                            value: RoastingIntensity.pedas,
+                            label: Text(
+                              'Pedas',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                          ),
                         ],
                         selected: {_testIntensity},
                         onSelectionChanged: (Set<RoastingIntensity> selection) {
@@ -576,9 +693,20 @@ class _NotificationDiagnosticsScreenState
                       const SizedBox(height: AppSpacing.md),
                       ElevatedButton.icon(
                         icon: _isGenerating
-                            ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))
+                            ? const SizedBox(
+                                width: 16,
+                                height: 16,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
                             : const Icon(Icons.auto_awesome),
-                        label: Text(_isGenerating ? 'Menghubungi Gemini...' : 'Generate Test Roasting'),
+                        label: Text(
+                          _isGenerating
+                              ? 'Membuat roasting...'
+                              : 'Generate Test Roasting',
+                        ),
                         onPressed: _isGenerating ? null : _testGenerateRoasting,
                       ),
                       if (_generatedRoastText != null) ...[
@@ -594,33 +722,50 @@ class _NotificationDiagnosticsScreenState
                             crossAxisAlignment: CrossAxisAlignment.start,
                             children: [
                               Row(
-                                mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                mainAxisAlignment:
+                                    MainAxisAlignment.spaceBetween,
                                 children: [
                                   Text(
-                                    _lastGeneratedByAi == true ? '✨ Hasil Gemini AI' : '⚙️ Fallback Lokal',
+                                    _lastGeneratedByAi == true
+                                        ? '✨ Hasil AI'
+                                        : '⚙️ Mode Offline',
                                     style: TextStyle(
                                       fontWeight: FontWeight.bold,
                                       fontSize: 12,
-                                      color: _lastGeneratedByAi == true ? Colors.purple : Colors.brown,
+                                      color: _lastGeneratedByAi == true
+                                          ? Colors.purple
+                                          : Colors.brown,
                                     ),
                                   ),
                                   Text(
                                     _testIntensity.name.toUpperCase(),
-                                    style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold),
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      fontWeight: FontWeight.bold,
+                                    ),
                                   ),
                                 ],
                               ),
                               const SizedBox(height: AppSpacing.xs),
                               Text(
                                 _generatedRoastText!,
-                                style: const TextStyle(fontSize: 13, fontStyle: FontStyle.italic),
+                                style: const TextStyle(
+                                  fontSize: 13,
+                                  fontStyle: FontStyle.italic,
+                                ),
                               ),
                             ],
                           ),
                         ),
                       ],
                       const Divider(height: 24),
-                      const Text('Kirim Sebagai Notifikasi OS Nyata:', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                      const Text(
+                        'Kirim Sebagai Notifikasi OS Nyata:',
+                        style: TextStyle(
+                          fontWeight: FontWeight.bold,
+                          fontSize: 13,
+                        ),
+                      ),
                       const SizedBox(height: AppSpacing.xs),
                       Wrap(
                         spacing: 8,
@@ -628,18 +773,30 @@ class _NotificationDiagnosticsScreenState
                         children: [
                           OutlinedButton.icon(
                             icon: const Icon(Icons.attach_money, size: 16),
-                            label: const Text('Budget Roasting', style: TextStyle(fontSize: 12)),
-                            onPressed: () => _testSendRoastingNotification(type: 'budget'),
+                            label: const Text(
+                              'Budget Roasting',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                            onPressed: () =>
+                                _testSendRoastingNotification(type: 'budget'),
                           ),
                           OutlinedButton.icon(
                             icon: const Icon(Icons.assignment_late, size: 16),
-                            label: const Text('Deadline Roasting', style: TextStyle(fontSize: 12)),
-                            onPressed: () => _testSendRoastingNotification(type: 'deadline'),
+                            label: const Text(
+                              'Deadline Roasting',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                            onPressed: () =>
+                                _testSendRoastingNotification(type: 'deadline'),
                           ),
                           OutlinedButton.icon(
                             icon: const Icon(Icons.wb_sunny, size: 16),
-                            label: const Text('Daily Roasting', style: TextStyle(fontSize: 12)),
-                            onPressed: () => _testSendRoastingNotification(type: 'daily'),
+                            label: const Text(
+                              'Daily Roasting',
+                              style: TextStyle(fontSize: 12),
+                            ),
+                            onPressed: () =>
+                                _testSendRoastingNotification(type: 'daily'),
                           ),
                         ],
                       ),
@@ -649,17 +806,25 @@ class _NotificationDiagnosticsScreenState
                 const SizedBox(height: AppSpacing.lg),
 
                 // 5. PENDING NOTIFICATIONS
-                _buildSectionHeader('5. Pending Notifications (${_pendingRequests.length})', theme.blue),
+                _buildSectionHeader(
+                  '5. Pending Notifications (${_pendingRequests.length})',
+                  theme.blue,
+                ),
                 AppCard(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       if (_pendingRequests.isEmpty)
                         const Padding(
-                          padding: EdgeInsets.symmetric(vertical: AppSpacing.md),
+                          padding: EdgeInsets.symmetric(
+                            vertical: AppSpacing.md,
+                          ),
                           child: Text(
                             'Tidak ada notifikasi yang sedang menunggu jadwal.',
-                            style: TextStyle(color: Colors.grey, fontStyle: FontStyle.italic),
+                            style: TextStyle(
+                              color: Colors.grey,
+                              fontStyle: FontStyle.italic,
+                            ),
                           ),
                         )
                       else
@@ -669,33 +834,52 @@ class _NotificationDiagnosticsScreenState
                           itemCount: _pendingRequests.length,
                           separatorBuilder: (_, _) => const Divider(height: 1),
                           itemBuilder: (BuildContext context, int index) {
-                            final PendingNotificationRequest req = _pendingRequests[index];
-                            final DateTime? actualSchedule =
-                                NotificationDiagLog.instance.getScheduledTime(req.id);
+                            final PendingNotificationRequest req =
+                                _pendingRequests[index];
+                            final DateTime? actualSchedule = NotificationDiagLog
+                                .instance
+                                .getScheduledTime(req.id);
                             return ListTile(
                               contentPadding: EdgeInsets.zero,
                               title: Text(
                                 req.title ?? 'Tanpa Judul',
-                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13),
+                                style: const TextStyle(
+                                  fontWeight: FontWeight.bold,
+                                  fontSize: 13,
+                                ),
                               ),
                               subtitle: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
-                                  Text(req.body ?? '-', style: const TextStyle(fontSize: 12)),
+                                  Text(
+                                    req.body ?? '-',
+                                    style: const TextStyle(fontSize: 12),
+                                  ),
                                   const SizedBox(height: 2),
                                   Text(
                                     'ID: ${req.id} | Payload: ${req.payload ?? "-"}',
-                                    style: const TextStyle(fontSize: 11, color: Colors.blueGrey),
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      color: Colors.blueGrey,
+                                    ),
                                   ),
                                   if (actualSchedule != null)
                                     Text(
                                       'Jadwal Aktual: ${actualSchedule.hour.toString().padLeft(2, "0")}:${actualSchedule.minute.toString().padLeft(2, "0")}:${actualSchedule.second.toString().padLeft(2, "0")} (${actualSchedule.day}/${actualSchedule.month})',
-                                      style: const TextStyle(fontSize: 11, fontWeight: FontWeight.bold, color: Colors.green),
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.bold,
+                                        color: Colors.green,
+                                      ),
                                     )
                                   else
                                     const Text(
-                                      'Jadwal: waktu aktual tidak disediakan OS API',
-                                      style: TextStyle(fontSize: 11, fontStyle: FontStyle.italic, color: Colors.grey),
+                                      'Jadwal: waktu aktual tidak tersedia dari sistem',
+                                      style: TextStyle(
+                                        fontSize: 11,
+                                        fontStyle: FontStyle.italic,
+                                        color: Colors.grey,
+                                      ),
                                     ),
                                 ],
                               ),
@@ -708,7 +892,10 @@ class _NotificationDiagnosticsScreenState
                 const SizedBox(height: AppSpacing.lg),
 
                 // 6. RIWAYAT DIAGNOSTIK
-                _buildSectionHeader('6. Riwayat Diagnostik (${NotificationDiagLog.instance.getAll().length})', theme.blue),
+                _buildSectionHeader(
+                  '6. Riwayat Diagnostik (${NotificationDiagLog.instance.getAll().length})',
+                  theme.blue,
+                ),
                 AppCard(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -716,59 +903,95 @@ class _NotificationDiagnosticsScreenState
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Text('Riwayat Kejadian Notifikasi', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                          const Text(
+                            'Riwayat Kejadian Notifikasi',
+                            style: TextStyle(
+                              fontWeight: FontWeight.bold,
+                              fontSize: 13,
+                            ),
+                          ),
                           TextButton(
                             onPressed: () {
                               NotificationDiagLog.instance.clear();
                               setState(() {});
                             },
-                            child: const Text('Clear Log', style: TextStyle(fontSize: 12, color: Colors.red)),
+                            child: const Text(
+                              'Clear Log',
+                              style: TextStyle(fontSize: 12, color: Colors.red),
+                            ),
                           ),
                         ],
                       ),
                       if (NotificationDiagLog.instance.getAll().isEmpty)
                         const Padding(
-                          padding: EdgeInsets.symmetric(vertical: AppSpacing.sm),
+                          padding: EdgeInsets.symmetric(
+                            vertical: AppSpacing.sm,
+                          ),
                           child: Text(
                             'Belum ada riwayat tercatat dalam sesi ini.',
-                            style: TextStyle(color: Colors.grey, fontStyle: FontStyle.italic, fontSize: 12),
+                            style: TextStyle(
+                              color: Colors.grey,
+                              fontStyle: FontStyle.italic,
+                              fontSize: 12,
+                            ),
                           ),
                         )
                       else
                         ListView.separated(
                           shrinkWrap: true,
                           physics: const NeverScrollableScrollPhysics(),
-                          itemCount: NotificationDiagLog.instance.getAll().take(20).length,
+                          itemCount: NotificationDiagLog.instance
+                              .getAll()
+                              .take(20)
+                              .length,
                           separatorBuilder: (_, _) => const Divider(height: 1),
                           itemBuilder: (BuildContext context, int index) {
                             final NotificationDiagEntry entry =
-                                NotificationDiagLog.instance.getAll().toList()[index];
+                                NotificationDiagLog.instance
+                                    .getAll()
+                                    .toList()[index];
                             final Color resultColor = entry.result == 'error'
                                 ? Colors.red
-                                : (entry.result == 'scheduled' || entry.result == 'shown'
-                                    ? Colors.green
-                                    : Colors.orange);
+                                : (entry.result == 'scheduled' ||
+                                          entry.result == 'shown'
+                                      ? Colors.green
+                                      : Colors.orange);
                             return Padding(
                               padding: const EdgeInsets.symmetric(vertical: 6),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Row(
-                                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                                    mainAxisAlignment:
+                                        MainAxisAlignment.spaceBetween,
                                     children: [
                                       Text(
                                         '[${entry.category.toUpperCase()}] ID ${entry.notifId}',
-                                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12),
+                                        style: const TextStyle(
+                                          fontWeight: FontWeight.bold,
+                                          fontSize: 12,
+                                        ),
                                       ),
                                       Container(
-                                        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 6,
+                                          vertical: 2,
+                                        ),
                                         decoration: BoxDecoration(
-                                          color: resultColor.withValues(alpha: 0.12),
-                                          borderRadius: BorderRadius.circular(4),
+                                          color: resultColor.withValues(
+                                            alpha: 0.12,
+                                          ),
+                                          borderRadius: BorderRadius.circular(
+                                            4,
+                                          ),
                                         ),
                                         child: Text(
                                           entry.result.toUpperCase(),
-                                          style: TextStyle(color: resultColor, fontSize: 10, fontWeight: FontWeight.bold),
+                                          style: TextStyle(
+                                            color: resultColor,
+                                            fontSize: 10,
+                                            fontWeight: FontWeight.bold,
+                                          ),
                                         ),
                                       ),
                                     ],
@@ -781,7 +1004,10 @@ class _NotificationDiagnosticsScreenState
                                   const SizedBox(height: 2),
                                   Text(
                                     '${entry.timestamp.hour.toString().padLeft(2, "0")}:${entry.timestamp.minute.toString().padLeft(2, "0")}:${entry.timestamp.second.toString().padLeft(2, "0")} | Mode: ${entry.mode}',
-                                    style: const TextStyle(fontSize: 10, color: Colors.grey),
+                                    style: const TextStyle(
+                                      fontSize: 10,
+                                      color: Colors.grey,
+                                    ),
                                   ),
                                 ],
                               ),

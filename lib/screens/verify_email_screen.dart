@@ -90,7 +90,10 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen>
         return;
       }
       if (verified) {
-        showSuccessSnackBar(context, 'Email berhasil diverifikasi. Selamat datang!');
+        showSuccessSnackBar(
+          context,
+          'Email berhasil diverifikasi. Selamat datang!',
+        );
       } else if (!silent) {
         showErrorSnackBar(
           context,
@@ -252,7 +255,10 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen>
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Text('Alamat email tujuan', style: AppTypography.caption(c.textMuted)),
+          Text(
+            'Alamat email tujuan',
+            style: AppTypography.caption(c.textMuted),
+          ),
           const SizedBox(height: AppSpacing.xs),
           Container(
             padding: const EdgeInsets.symmetric(
@@ -364,7 +370,10 @@ class _VerifyEmailScreenState extends State<VerifyEmailScreen>
     return Row(
       mainAxisAlignment: MainAxisAlignment.center,
       children: [
-        Text('Salah memasukkan email?', style: AppTypography.caption(c.textSub)),
+        Text(
+          'Salah memasukkan email?',
+          style: AppTypography.caption(c.textSub),
+        ),
         PressableScale(
           onTap: signingOut ? null : _signOut,
           enabled: !signingOut,

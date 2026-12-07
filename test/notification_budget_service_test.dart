@@ -119,12 +119,15 @@ void main() {
       expect(result, due.subtract(const Duration(minutes: 5)));
     });
 
-    test('Case 1c: deadline exactly 6 minutes away → schedules at deadline-5min', () {
-      final DateTime due = now.add(const Duration(minutes: 6));
-      final task = taskWithDeadline(id: 't3', dueDate: due);
-      final result = LocalNotificationService.reminderTimeFor(task, now);
-      expect(result, due.subtract(const Duration(minutes: 5)));
-    });
+    test(
+      'Case 1c: deadline exactly 6 minutes away → schedules at deadline-5min',
+      () {
+        final DateTime due = now.add(const Duration(minutes: 6));
+        final task = taskWithDeadline(id: 't3', dueDate: due);
+        final result = LocalNotificationService.reminderTimeFor(task, now);
+        expect(result, due.subtract(const Duration(minutes: 5)));
+      },
+    );
 
     // ----- Case 2: deadline ≤ 5 minutes away (but not past) -----
 
@@ -344,9 +347,11 @@ void main() {
 
     test('resets correctly for new month', () async {
       final notifications = FakeNotificationService();
-      
+
       // Simulate previous month already at 100%
-      final DateTime lastMonth = DateTime.now().subtract(const Duration(days: 32));
+      final DateTime lastMonth = DateTime.now().subtract(
+        const Duration(days: 32),
+      );
       final String lastMonthKey =
           'aturaja_budget_alert_user-1_${lastMonth.year}_${lastMonth.month}_1000';
       SharedPreferences.setMockInitialValues(<String, Object>{
@@ -380,69 +385,78 @@ void main() {
       expect(notifications.budgetAlertCalls, 1);
     });
 
-    test('jump from <80% directly to >=100% sends BOTH 80% and 100% notifications', () async {
-      final notifications = FakeNotificationService();
-      final service = BudgetAlertService(notifications: notifications);
+    test(
+      'jump from <80% directly to >=100% sends BOTH 80% and 100% notifications',
+      () async {
+        final notifications = FakeNotificationService();
+        final service = BudgetAlertService(notifications: notifications);
 
-      // Spending jumps straight from 0 to 100% (skipping 80% threshold).
-      await service.check(
-        userId: 'user-skip',
-        spent: 1000,
-        limit: 1000,
-        enabled: true,
-      );
+        // Spending jumps straight from 0 to 100% (skipping 80% threshold).
+        await service.check(
+          userId: 'user-skip',
+          spent: 1000,
+          limit: 1000,
+          enabled: true,
+        );
 
-      // Both 80% AND 100% notifications must be sent.
-      expect(notifications.budgetAlertCalls, 2);
-    });
+        // Both 80% AND 100% notifications must be sent.
+        expect(notifications.budgetAlertCalls, 2);
+      },
+    );
 
-    test('jump from <80% to >=100% stops after first failure, 80% not saved', () async {
-      final notifications = FakeNotificationService()..shouldThrow = true;
-      final service = BudgetAlertService(notifications: notifications);
+    test(
+      'jump from <80% to >=100% stops after first failure, 80% not saved',
+      () async {
+        final notifications = FakeNotificationService()..shouldThrow = true;
+        final service = BudgetAlertService(notifications: notifications);
 
-      // Attempt to jump to 100% while notifications fail.
-      await service.check(
-        userId: 'user-fail',
-        spent: 1000,
-        limit: 1000,
-        enabled: true,
-      );
-      expect(notifications.budgetAlertCalls, 0);
+        // Attempt to jump to 100% while notifications fail.
+        await service.check(
+          userId: 'user-fail',
+          spent: 1000,
+          limit: 1000,
+          enabled: true,
+        );
+        expect(notifications.budgetAlertCalls, 0);
 
-      // On retry with working notifications, should still send both.
-      notifications.shouldThrow = false;
-      await service.check(
-        userId: 'user-fail',
-        spent: 1000,
-        limit: 1000,
-        enabled: true,
-      );
-      expect(notifications.budgetAlertCalls, 2);
-    });
+        // On retry with working notifications, should still send both.
+        notifications.shouldThrow = false;
+        await service.check(
+          userId: 'user-fail',
+          spent: 1000,
+          limit: 1000,
+          enabled: true,
+        );
+        expect(notifications.budgetAlertCalls, 2);
+      },
+    );
 
-    test('jump from 80% already sent to >=100% sends only 100% notification', () async {
-      final notifications = FakeNotificationService();
-      final service = BudgetAlertService(notifications: notifications);
+    test(
+      'jump from 80% already sent to >=100% sends only 100% notification',
+      () async {
+        final notifications = FakeNotificationService();
+        final service = BudgetAlertService(notifications: notifications);
 
-      // First: send 80%
-      await service.check(
-        userId: 'user-partial',
-        spent: 800,
-        limit: 1000,
-        enabled: true,
-      );
-      expect(notifications.budgetAlertCalls, 1);
-      expect(notifications.lastTitle, 'Budget alert 80%');
+        // First: send 80%
+        await service.check(
+          userId: 'user-partial',
+          spent: 800,
+          limit: 1000,
+          enabled: true,
+        );
+        expect(notifications.budgetAlertCalls, 1);
+        expect(notifications.lastTitle, 'Budget alert 80%');
 
-      // Then: jump to 100% — only 100% notification should be sent.
-      await service.check(
-        userId: 'user-partial',
-        spent: 1000,
-        limit: 1000,
-        enabled: true,
-      );
-      expect(notifications.budgetAlertCalls, 2);
-      expect(notifications.lastTitle, 'Limit anggaran tercapai');
-    });
+        // Then: jump to 100% — only 100% notification should be sent.
+        await service.check(
+          userId: 'user-partial',
+          spent: 1000,
+          limit: 1000,
+          enabled: true,
+        );
+        expect(notifications.budgetAlertCalls, 2);
+        expect(notifications.lastTitle, 'Limit anggaran tercapai');
+      },
+    );
   });
 }

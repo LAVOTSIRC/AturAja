@@ -96,16 +96,77 @@ ClockTime? parseClockTime(String text) {
   return null;
 }
 
+/// Mengembalikan nama hari dalam bahasa Indonesia untuk [DateTime.weekday].
+String indonesianWeekdayName(int weekday) {
+  return switch (weekday) {
+    DateTime.monday => 'Senin',
+    DateTime.tuesday => 'Selasa',
+    DateTime.wednesday => 'Rabu',
+    DateTime.thursday => 'Kamis',
+    DateTime.friday => 'Jumat',
+    DateTime.saturday => 'Sabtu',
+    DateTime.sunday => 'Minggu',
+    _ => '',
+  };
+}
+
+/// Mengonversi waktu ke WIB (UTC+7) agar penafsiran tanggal relatif konsisten.
+DateTime nowInWib([DateTime? now]) {
+  final DateTime utc = (now ?? DateTime.now()).toUtc();
+  final DateTime wib = utc.add(const Duration(hours: 7));
+  return DateTime(
+    wib.year,
+    wib.month,
+    wib.day,
+    wib.hour,
+    wib.minute,
+    wib.second,
+  );
+}
+
+/// Membangun konteks waktu WIB dan peta kalender 7 hari ke depan untuk prompt AI
+/// supaya model ringan seperti Flash-Lite tidak salah menghitung hari/tanggal.
+String buildWibCalendarContext({DateTime? now}) {
+  final DateTime wib = now ?? nowInWib();
+  final DateTime today = _dateOnly(wib);
+  String iso(DateTime d) =>
+      '${d.year.toString().padLeft(4, '0')}-${_two(d.month)}-${_two(d.day)}';
+  final DateTime yesterday = today.subtract(const Duration(days: 1));
+  final StringBuffer buffer = StringBuffer()
+    ..writeln(
+      'Waktu sekarang (WIB / UTC+7): ${indonesianWeekdayName(today.weekday)}, '
+      '${iso(today)} pukul ${_two(wib.hour)}:${_two(wib.minute)}.',
+    )
+    ..writeln('Peta kalender WIB (WAJIB gunakan persis tanggal berikut):')
+    ..writeln(
+      '- Kemarin (${indonesianWeekdayName(yesterday.weekday)}): ${iso(yesterday)}',
+    )
+    ..writeln(
+      '- Hari ini (${indonesianWeekdayName(today.weekday)}): ${iso(today)}',
+    );
+  for (int offset = 1; offset <= 7; offset++) {
+    final DateTime date = today.add(Duration(days: offset));
+    final String dayName = indonesianWeekdayName(date.weekday);
+    final String prefix = switch (offset) {
+      1 => 'Besok ($dayName)',
+      2 => 'Lusa ($dayName)',
+      7 => '$dayName depan',
+      _ => '$dayName yang akan datang',
+    };
+    buffer.writeln('- $prefix: ${iso(date)}');
+  }
+  return buffer.toString().trimRight();
+}
+
 /// Membaca tanggal (tanpa jam) dari teks bebas. Mendukung "hari ini", "besok",
-/// "lusa", "N hari lagi", "minggu depan", "tanggal N (bulan ini)", `d/m/yyyy`
-/// dan `yyyy-mm-dd`.
+/// "lusa", "N hari lagi", "minggu depan", nama hari ("senin".."minggu"),
+/// "tanggal N (bulan ini)", `d/m/yyyy`, dan `yyyy-mm-dd`.
 DateTime? parseDueDate(String text, {DateTime? now}) {
   final String lower = text.toLowerCase();
   final DateTime today = _dateOnly(now ?? DateTime.now());
 
-  final RegExpMatch? iso = RegExp(
-    r'\b(\d{4})-(\d{1,2})-(\d{1,2})\b',
-  ).firstMatch(lower);
+  final RegExpMatch? iso = RegExp(r'\b(\d{4})-(\d{1,2})-(\d{1,2})\b')
+      .firstMatch(lower);
   if (iso != null) {
     final int year = int.parse(iso.group(1)!);
     final int month = int.parse(iso.group(2)!);
@@ -160,14 +221,42 @@ DateTime? parseDueDate(String text, {DateTime? now}) {
   if (lower.contains('hari ini')) {
     return today;
   }
-  final RegExpMatch? daysAhead = RegExp(
-    r'\b(\d{1,3})\s*hari\s*lagi\b',
-  ).firstMatch(lower);
+  final RegExpMatch? daysAhead = RegExp(r'\b(\d{1,3})\s*hari\s*lagi\b')
+      .firstMatch(lower);
   if (daysAhead != null) {
     return today.add(Duration(days: int.parse(daysAhead.group(1)!)));
   }
   if (lower.contains('minggu depan')) {
     return today.add(const Duration(days: 7));
+  }
+
+  final RegExpMatch? weekdayMatch = RegExp(
+    r"\b(?:hari\s+)?(senin|selasa|rabu|kamis|jum'?at|sabtu|minggu|ahad)(?:\s+(depan|besok|ini))?\b",
+  ).firstMatch(lower);
+  if (weekdayMatch != null) {
+    final String token = weekdayMatch.group(1)!;
+    final String? modifier = weekdayMatch.group(2);
+    final int? targetWeekday = switch (token) {
+      'senin' => DateTime.monday,
+      'selasa' => DateTime.tuesday,
+      'rabu' => DateTime.wednesday,
+      'kamis' => DateTime.thursday,
+      'jumat' || "jum'at" => DateTime.friday,
+      'sabtu' => DateTime.saturday,
+      'minggu' || 'ahad' => DateTime.sunday,
+      _ => null,
+    };
+    if (targetWeekday != null) {
+      int diff = (targetWeekday - today.weekday + 7) % 7;
+      if (diff == 0 && modifier != 'ini') {
+        diff = 7;
+      } else if (modifier == 'depan' && diff < 7) {
+        // Jika hari ini Sabtu dan user menyebut "Senin depan", tetap Senin
+        // yang akan datang (+2 hari); jika hari ini Senin dan "Senin depan",
+        // sudah digeser +7 hari di atas.
+      }
+      return today.add(Duration(days: diff));
+    }
   }
   return null;
 }
@@ -178,7 +267,13 @@ DateTime _rollForwardIfPast(DateTime value, DateTime now) {
   if (value.isAfter(now)) {
     return value;
   }
-  return DateTime(value.year, value.month, value.day + 1, value.hour, value.minute);
+  return DateTime(
+    value.year,
+    value.month,
+    value.day + 1,
+    value.hour,
+    value.minute,
+  );
 }
 
 /// Gabungan [parseDueDate] dan [parseClockTime]. Jika hanya jam yang disebut,
@@ -215,9 +310,8 @@ DateTime? _parseIsoDate(String? value) {
   if (value == null) {
     return null;
   }
-  final RegExpMatch? match = RegExp(
-    r'^\s*(\d{4})-(\d{1,2})-(\d{1,2})',
-  ).firstMatch(value);
+  final RegExpMatch? match = RegExp(r'^\s*(\d{4})-(\d{1,2})-(\d{1,2})')
+      .firstMatch(value);
   if (match == null) {
     return null;
   }
@@ -231,9 +325,7 @@ ClockTime? _parseHm(String? value) {
   if (value == null) {
     return null;
   }
-  final RegExpMatch? match = RegExp(
-    r'^\s*(\d{1,2}):(\d{2})',
-  ).firstMatch(value);
+  final RegExpMatch? match = RegExp(r'^\s*(\d{1,2}):(\d{2})').firstMatch(value);
   if (match == null) {
     return null;
   }
@@ -277,7 +369,8 @@ DateTime? resolveAiDueDateTime({
   if (date == null && time == null) {
     return useCurrentTimeAsDefault ? dueAtCurrentTime(now: current) : null;
   }
-  final bool impliedDate = textDate == null && (aiDay == null || aiDay == today);
+  final bool impliedDate =
+      textDate == null && (aiDay == null || aiDay == today);
   final DateTime day = date ?? today;
   final DateTime result = DateTime(
     day.year,
@@ -312,9 +405,11 @@ DateTime dueDateForBrainDump({
 String formatDueDateLabel(DateTime due, {DateTime? now}) {
   final DateTime today = _dateOnly(now ?? DateTime.now());
   final DateTime day = _dateOnly(due);
-  final int diff = DateTime.utc(day.year, day.month, day.day)
-      .difference(DateTime.utc(today.year, today.month, today.day))
-      .inDays;
+  final int diff = DateTime.utc(
+    day.year,
+    day.month,
+    day.day,
+  ).difference(DateTime.utc(today.year, today.month, today.day)).inDays;
   if (diff == 0) {
     return 'Hari ini';
   }
@@ -325,7 +420,8 @@ String formatDueDateLabel(DateTime due, {DateTime? now}) {
 }
 
 /// `HH:mm` (24 jam).
-String formatDueTimeLabel(DateTime due) => '${_two(due.hour)}:${_two(due.minute)}';
+String formatDueTimeLabel(DateTime due) =>
+    '${_two(due.hour)}:${_two(due.minute)}';
 
 /// Teks tenggat yang disimpan di tugas, contoh: "Besok, 08:00".
 String formatDeadline(DateTime due, {DateTime? now}) =>

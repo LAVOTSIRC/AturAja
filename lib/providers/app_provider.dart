@@ -9,6 +9,7 @@ import '../data/cloud_repository.dart';
 import '../data/id_generator.dart';
 import '../data/models.dart';
 import '../data/roasting_notification.dart';
+import '../services/app_permissions_service.dart';
 import '../services/budget_alert_service.dart';
 import '../services/local_notification_service.dart';
 import '../services/roasting_ai_service.dart';
@@ -46,6 +47,7 @@ class AppProvider extends ChangeNotifier {
   final BudgetAlertService? budgetAlerts;
   final RoastingNotificationGenerator? roastingGenerator;
   late final RoastingNotificationService? roastingNotifications;
+  late final AppPermissionsService _permissionsService;
 
   final SharedPreferences? preferences;
   String? activeUserId;
@@ -106,6 +108,10 @@ class AppProvider extends ChangeNotifier {
     } else {
       roastingNotifications = null;
     }
+    _permissionsService = AppPermissionsService(
+      preferences: preferences,
+      notifications: notificationService,
+    );
     settings.addListener(_onSettingsChanged);
     theme.addListener(_onThemeChanged);
   }
@@ -279,52 +285,23 @@ class AppProvider extends ChangeNotifier {
 
   /// Mengisi email dan nama profil awal dari email akun autentikasi bila profil
   /// masih kosong atau masih berisi placeholder bawaan (`ProfileData.initial`).
-  bool syncProfileWithAuthEmail(
-    String? authEmail, {
-    bool syncToCloud = false,
-  }) {
+  bool syncProfileWithAuthEmail(String? authEmail, {bool syncToCloud = false}) {
     final String? uid = activeUserId?.trim();
     final String normalizedAuthEmail = authEmail?.trim() ?? '';
     if (uid == null || uid.isEmpty || normalizedAuthEmail.isEmpty) {
       return false;
     }
 
-    final bool isDifferentFromInitial =
-        normalizedAuthEmail.toLowerCase() !=
-        ProfileData.initial.email.toLowerCase();
-    final bool hasPlaceholderEmail =
-        profile.email.trim().toLowerCase() ==
-            ProfileData.initial.email.toLowerCase() &&
-        isDifferentFromInitial;
-    final bool hasPlaceholderName =
-        profile.fullName.trim() == ProfileData.initial.fullName &&
-        isDifferentFromInitial;
-
-    final String nextEmail =
-        (profile.email.trim().isEmpty || hasPlaceholderEmail)
-        ? normalizedAuthEmail
-        : profile.email.trim();
-    final String derivedName = ProfileData.nameFromEmail(nextEmail);
-    final String nextName =
-        (profile.fullName.trim().isEmpty || hasPlaceholderName)
-        ? derivedName
-        : profile.fullName.trim();
-    final String nextAvatar =
-        (profile.avatarLabel.trim().isEmpty || nextName != profile.fullName)
-        ? ProfileData.initialsFromName(nextName)
-        : profile.avatarLabel.trim();
-
-    if (nextEmail == profile.email &&
-        nextName == profile.fullName &&
-        nextAvatar == profile.avatarLabel) {
+    final ProfileData reconciled = profile.reconciledWithAuthEmail(
+      normalizedAuthEmail,
+    );
+    if (reconciled.email == profile.email &&
+        reconciled.fullName == profile.fullName &&
+        reconciled.avatarLabel == profile.avatarLabel) {
       return false;
     }
 
-    profile = profile.copyWith(
-      fullName: nextName,
-      email: nextEmail,
-      avatarLabel: nextAvatar,
-    );
+    profile = reconciled;
     notifyListeners();
     unawaited(save());
     if (syncToCloud && canUseCloud) {
@@ -876,6 +853,9 @@ class AppProvider extends ChangeNotifier {
           repository.saveProfile(userId, value),
     );
   }
+
+  Future<bool> requestInitialPermissionsIfNeeded() =>
+      _permissionsService.requestInitialPermissionsIfNeeded();
 
   Future<bool> requestNotificationPermission() async {
     final AppNotificationService? service = notifications;

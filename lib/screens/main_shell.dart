@@ -1,6 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:provider/provider.dart';
+
+import '../providers/app_provider.dart';
 
 import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
@@ -145,6 +150,15 @@ class _SwipeableBranchViewState extends State<_SwipeableBranchView> {
     super.initState();
     _currentPage = widget.navigationShell.currentIndex;
     _pageController = PageController(initialPage: _currentPage);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) {
+        return;
+      }
+      final AppProvider? app = context.read<AppProvider?>();
+      if (app != null) {
+        unawaited(app.requestInitialPermissionsIfNeeded());
+      }
+    });
   }
 
   @override

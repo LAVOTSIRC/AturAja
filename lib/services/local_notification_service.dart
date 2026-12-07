@@ -116,7 +116,8 @@ class LocalNotificationService
       if (!kIsWeb && Platform.isAndroid) {
         final AndroidFlutterLocalNotificationsPlugin? android = _plugin
             .resolvePlatformSpecificImplementation<
-                AndroidFlutterLocalNotificationsPlugin>();
+              AndroidFlutterLocalNotificationsPlugin
+            >();
         await android?.createNotificationChannel(
           const AndroidNotificationChannel(
             _channelId,
@@ -224,7 +225,9 @@ class LocalNotificationService
 
     final int notifId = taskNotificationId(task.id);
     if (scheduledAt == null) {
-      debugPrint('[NotifDiag] Skipping: no reminder time (overdue, done, or no dueDate)');
+      debugPrint(
+        '[NotifDiag] Skipping: no reminder time (overdue, done, or no dueDate)',
+      );
       NotificationDiagLog.instance.add(
         category: 'task',
         notifId: notifId,
@@ -238,16 +241,21 @@ class LocalNotificationService
     final Duration remaining = task.dueDate!.difference(scheduledAt);
 
     // Determine whether exact alarms are available on this device.
-    AndroidScheduleMode scheduleMode = AndroidScheduleMode.inexactAllowWhileIdle;
+    AndroidScheduleMode scheduleMode =
+        AndroidScheduleMode.inexactAllowWhileIdle;
     if (!kIsWeb && Platform.isAndroid) {
       try {
         final AndroidFlutterLocalNotificationsPlugin? android = _plugin
-            .resolvePlatformSpecificImplementation<AndroidFlutterLocalNotificationsPlugin>();
+            .resolvePlatformSpecificImplementation<
+              AndroidFlutterLocalNotificationsPlugin
+            >();
         final bool? canExact = await android?.canScheduleExactNotifications();
         if (canExact == true) {
           scheduleMode = AndroidScheduleMode.exactAllowWhileIdle;
         }
-        debugPrint('[NotifDiag] canScheduleExactNotifications=$canExact → mode=$scheduleMode');
+        debugPrint(
+          '[NotifDiag] canScheduleExactNotifications=$canExact → mode=$scheduleMode',
+        );
       } catch (e) {
         debugPrint('[NotifDiag] canScheduleExactNotifications error: $e');
       }
@@ -263,28 +271,38 @@ class LocalNotificationService
         androidScheduleMode: scheduleMode,
         payload: 'task:${task.id}',
       );
-      debugPrint('[NotifDiag] Scheduled notif id=$notifId at $scheduledAt (mode=$scheduleMode)');
+      debugPrint(
+        '[NotifDiag] Scheduled notif id=$notifId at $scheduledAt (mode=$scheduleMode)',
+      );
       NotificationDiagLog.instance.add(
         category: 'task',
         notifId: notifId,
         scheduledAt: scheduledAt,
-        mode: scheduleMode == AndroidScheduleMode.exactAllowWhileIdle ? 'exact' : 'inexact',
+        mode: scheduleMode == AndroidScheduleMode.exactAllowWhileIdle
+            ? 'exact'
+            : 'inexact',
         result: 'scheduled',
         message: 'Dijadwalkan pada $scheduledAt (mode=${scheduleMode.name})',
       );
 
       // Verify the notification is actually pending.
-      final List<PendingNotificationRequest> pending =
-          await _plugin.pendingNotificationRequests();
-      final bool found = pending.any((PendingNotificationRequest r) => r.id == notifId);
-      debugPrint('[NotifDiag] Verification: notif id=$notifId found in pending=$found (total pending=${pending.length})');
+      final List<PendingNotificationRequest> pending = await _plugin
+          .pendingNotificationRequests();
+      final bool found = pending.any(
+        (PendingNotificationRequest r) => r.id == notifId,
+      );
+      debugPrint(
+        '[NotifDiag] Verification: notif id=$notifId found in pending=$found (total pending=${pending.length})',
+      );
     } catch (error) {
       debugPrint('[NotifDiag] FAILED to schedule notif id=$notifId: $error');
       NotificationDiagLog.instance.add(
         category: 'task',
         notifId: notifId,
         scheduledAt: scheduledAt,
-        mode: scheduleMode == AndroidScheduleMode.exactAllowWhileIdle ? 'exact' : 'inexact',
+        mode: scheduleMode == AndroidScheduleMode.exactAllowWhileIdle
+            ? 'exact'
+            : 'inexact',
         result: 'error',
         message: 'Gagal menjadwalkan: $error',
       );
@@ -456,7 +474,8 @@ class LocalNotificationService
     if (Platform.isAndroid) {
       final AndroidFlutterLocalNotificationsPlugin? android = _plugin
           .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin>();
+            AndroidFlutterLocalNotificationsPlugin
+          >();
       return await android?.areNotificationsEnabled() ?? false;
     }
     return true;
@@ -467,13 +486,15 @@ class LocalNotificationService
     if (Platform.isAndroid) {
       final AndroidFlutterLocalNotificationsPlugin? android = _plugin
           .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin>();
+            AndroidFlutterLocalNotificationsPlugin
+          >();
       return await android?.canScheduleExactNotifications() ?? false;
     }
     return true;
   }
 
-  Future<List<PendingNotificationRequest>> getPendingNotificationRequests() async {
+  Future<List<PendingNotificationRequest>>
+  getPendingNotificationRequests() async {
     return _plugin.pendingNotificationRequests();
   }
 
@@ -482,7 +503,8 @@ class LocalNotificationService
     if (Platform.isAndroid) {
       final AndroidFlutterLocalNotificationsPlugin? android = _plugin
           .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin>();
+            AndroidFlutterLocalNotificationsPlugin
+          >();
       return await android?.getNotificationChannels();
     }
     return null;
@@ -530,17 +552,22 @@ class LocalNotificationService
     try {
       final AndroidFlutterLocalNotificationsPlugin? android = _plugin
           .resolvePlatformSpecificImplementation<
-              AndroidFlutterLocalNotificationsPlugin>();
+            AndroidFlutterLocalNotificationsPlugin
+          >();
       final bool? canExact = await android?.canScheduleExactNotifications();
       if (canExact == true) {
         return true;
       }
       // Request via Settings intent (Android 12+ / API 31+).
       await android?.requestExactAlarmsPermission();
-      debugPrint('[NotifDiag] requestExactAlarmPermissionIfNeeded: opened Settings for exact alarm permission.');
+      debugPrint(
+        '[NotifDiag] requestExactAlarmPermissionIfNeeded: opened Settings for exact alarm permission.',
+      );
       return false;
     } catch (error) {
-      debugPrint('[NotifDiag] requestExactAlarmPermissionIfNeeded error: $error');
+      debugPrint(
+        '[NotifDiag] requestExactAlarmPermissionIfNeeded error: $error',
+      );
       return false;
     }
   }

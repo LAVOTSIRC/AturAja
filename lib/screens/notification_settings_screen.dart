@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 
+import '../utils/snackbar_helper.dart';
 import '../config/routes.dart';
 import '../data/roasting_intensity.dart';
 import '../providers/settings_provider.dart';
@@ -71,13 +72,10 @@ class NotificationSettingsScreen extends StatelessWidget {
     }
     final bool applied = await handler(value);
     if (!applied && context.mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Izin notifikasi diperlukan. Aktifkan izin notifikasi AturAja '
-            'di pengaturan perangkat.',
-          ),
-        ),
+      showInfoSnackBar(
+        context,
+        'Izin notifikasi diperlukan. Aktifkan izin notifikasi AturAja '
+        'di pengaturan perangkat.',
       );
     }
   }
@@ -238,7 +236,8 @@ class NotificationSettingsScreen extends StatelessWidget {
                           style: AppTypography.meta(c.textMuted),
                         ),
                         trailing: Icon(Icons.chevron_right, color: c.textMuted),
-                        onTap: () => context.push(AppRoutes.notificationDiagnostics),
+                        onTap: () =>
+                            context.push(AppRoutes.notificationDiagnostics),
                       ),
                     ),
                   ),

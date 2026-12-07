@@ -119,7 +119,7 @@ class RoastingAiService
         .timeout(const Duration(seconds: 8));
     final String? text = response.text?.trim();
     if (text == null || text.isEmpty) {
-      throw const FormatException('Gemini tidak mengembalikan roasting.');
+      throw const FormatException('AI tidak mengembalikan roasting.');
     }
     return _normalize(text);
   }
@@ -253,7 +253,7 @@ class RoastingAiService
       final String? text = response.text?.trim();
       if (text == null || text.isEmpty) {
         throw const FormatException(
-          'Gemini tidak mengembalikan konten notifikasi.',
+          'AI tidak mengembalikan konten notifikasi.',
         );
       }
       return RoastingNotificationMessage(

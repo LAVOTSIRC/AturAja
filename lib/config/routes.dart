@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
 import 'package:provider/provider.dart';
 
+import '../utils/snackbar_helper.dart';
 import '../data/models.dart';
 import '../providers/app_provider.dart';
 import '../providers/auth_provider.dart';
@@ -11,6 +12,7 @@ import '../screens/brain_dump_finance_screen.dart';
 import '../screens/budget_limit_screen.dart';
 import '../screens/category_detail_screen.dart';
 import '../screens/cloud_backup_screen.dart';
+import '../screens/exchange_rate_screen.dart';
 import '../screens/finance_screen.dart';
 import '../screens/home_screen.dart';
 import '../screens/login_screen.dart';
@@ -44,6 +46,7 @@ class AppRoutes {
   static const String cloudBackup = '/settings/cloud-backup';
   static const String budgetLimit = '/settings/budget-limit';
   static const String nlpSimulation = '/settings/nlp-simulation';
+  static const String exchangeRate = '/settings/exchange-rate';
   static const String privacySecurity = '/settings/privacy-security';
   static const String notificationDiagnostics =
       '/settings/notification-diagnostics';
@@ -153,14 +156,11 @@ GoRouter createAppRouter({
                 (TaskItem item) => item.id == saved.id,
               );
               app.upsertTask(saved);
-              ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-                SnackBar(
-                  content: Text(
-                    isUpdate
-                        ? 'Tugas berhasil diperbarui.'
-                        : 'Tugas berhasil ditambahkan.',
-                  ),
-                ),
+              showInfoSnackBar(
+                context,
+                isUpdate
+                    ? 'Tugas berhasil diperbarui.'
+                    : 'Tugas berhasil ditambahkan.',
               );
             },
           );
@@ -230,6 +230,11 @@ GoRouter createAppRouter({
             settings: context.read<AppProvider>().settings,
           );
         },
+      ),
+      GoRoute(
+        path: AppRoutes.exchangeRate,
+        builder: (BuildContext context, GoRouterState state) =>
+            const ExchangeRateScreen(),
       ),
       GoRoute(
         path: AppRoutes.privacySecurity,
@@ -335,10 +340,8 @@ GoRouter createAppRouter({
                     builder: (BuildContext context, AppProvider app, _) {
                       final AuthProvider auth = context.watch<AuthProvider>();
                       final String? authEmail = auth.user?.email;
-                      final ProfileData profile = _resolveProfileForDisplay(
-                        app.profile,
-                        authEmail,
-                      );
+                      final ProfileData profile = app.profile
+                          .reconciledWithAuthEmail(authEmail);
                       return ProfileScreen(
                         settings: app.settings,
                         initialProfile: profile,
@@ -365,40 +368,6 @@ GoRouter createAppRouter({
   );
 }
 
-ProfileData _resolveProfileForDisplay(ProfileData stored, String? authEmail) {
-  final String normalizedAuthEmail = authEmail?.trim() ?? '';
-  if (normalizedAuthEmail.isEmpty) {
-    return stored;
-  }
-  final bool isDifferentFromInitial =
-      normalizedAuthEmail.toLowerCase() !=
-      ProfileData.initial.email.toLowerCase();
-  final bool hasPlaceholderEmail =
-      stored.email.trim().toLowerCase() ==
-          ProfileData.initial.email.toLowerCase() &&
-      isDifferentFromInitial;
-  final bool hasPlaceholderName =
-      stored.fullName.trim() == ProfileData.initial.fullName &&
-      isDifferentFromInitial;
-
-  final String email = (stored.email.trim().isEmpty || hasPlaceholderEmail)
-      ? normalizedAuthEmail
-      : stored.email.trim();
-  final String fullName = (stored.fullName.trim().isEmpty || hasPlaceholderName)
-      ? ProfileData.nameFromEmail(email)
-      : stored.fullName.trim();
-  final String avatarLabel =
-      (stored.avatarLabel.trim().isEmpty || fullName != stored.fullName)
-      ? ProfileData.initialsFromName(fullName)
-      : stored.avatarLabel.trim();
-
-  return stored.copyWith(
-    fullName: fullName,
-    email: email,
-    avatarLabel: avatarLabel,
-  );
-}
-
 Future<void> _openBrainDump(BuildContext context) async {
   final Object? result = await context.push<Object?>(AppRoutes.brainDump);
   if (result == null || !context.mounted) {
@@ -406,13 +375,11 @@ Future<void> _openBrainDump(BuildContext context) async {
   }
   if (result is BrainDumpSaveResult) {
     if (result.isEmpty) return;
-    ScaffoldMessenger.maybeOf(context)
-        ?.showSnackBar(SnackBar(content: Text(result.summaryMessage)));
+    showInfoSnackBar(context, result.summaryMessage);
   } else if (result is List<TransactionItem> && result.isNotEmpty) {
-    ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-      SnackBar(
-        content: Text('${result.length} catatan keuangan berhasil dicatat.'),
-      ),
+    showInfoSnackBar(
+      context,
+      '${result.length} catatan keuangan berhasil dicatat.',
     );
   }
 }
@@ -421,11 +388,8 @@ Future<void> _openScan(BuildContext context) async {
   final List<TransactionItem>? transactions = await context
       .push<List<TransactionItem>>(AppRoutes.scan);
   if (transactions == null || transactions.isEmpty || !context.mounted) return;
-  ScaffoldMessenger.maybeOf(context)?.showSnackBar(
-    SnackBar(
-      content: Text(
-        '${transactions.length} transaksi dari scan struk berhasil dicatat.',
-      ),
-    ),
+  showInfoSnackBar(
+    context,
+    '${transactions.length} transaksi dari scan struk berhasil dicatat.',
   );
 }

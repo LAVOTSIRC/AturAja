@@ -12,8 +12,10 @@ import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/theme_scope.dart';
 import '../utils/format.dart';
+import '../utils/snackbar_helper.dart';
 import '../utils/icons.dart';
 import '../widgets/common.dart';
+import '../widgets/list_controls.dart';
 import 'category_detail_screen.dart';
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -100,7 +102,85 @@ class FinanceScreen extends StatefulWidget {
   State<FinanceScreen> createState() => _FinanceScreenState();
 }
 
+enum _FinanceTypeFilter { all, income, expense }
+
 class _FinanceScreenState extends State<FinanceScreen> {
+  static const int _pageSize = 10;
+
+  final TextEditingController _searchController = TextEditingController();
+  String _searchQuery = '';
+  _FinanceTypeFilter _typeFilter = _FinanceTypeFilter.all;
+  String _categoryFilter = 'Semua';
+  int _visibleCount = _pageSize;
+
+  @override
+  void dispose() {
+    _searchController.dispose();
+    super.dispose();
+  }
+
+  void _clearSearch() {
+    _searchController.clear();
+    setState(() {
+      _searchQuery = '';
+      _visibleCount = _pageSize;
+    });
+  }
+
+  void _resetFilters() {
+    _searchController.clear();
+    setState(() {
+      _searchQuery = '';
+      _typeFilter = _FinanceTypeFilter.all;
+      _categoryFilter = 'Semua';
+      _visibleCount = _pageSize;
+    });
+  }
+
+  bool get _hasActiveFilter =>
+      _searchQuery.trim().isNotEmpty ||
+      _typeFilter != _FinanceTypeFilter.all ||
+      _categoryFilter != 'Semua';
+
+  List<TransactionItem> _filterTransactions(List<TransactionItem> all) {
+    final String query = _searchQuery.trim().toLowerCase();
+    return all.where((TransactionItem t) {
+      final bool matchesType = switch (_typeFilter) {
+        _FinanceTypeFilter.all => true,
+        _FinanceTypeFilter.income => t.amount > 0,
+        _FinanceTypeFilter.expense => t.amount < 0,
+      };
+      if (!matchesType) {
+        return false;
+      }
+
+      if (_categoryFilter != 'Semua') {
+        final bool matchesCat = _categoryFilter == 'other'
+            ? (t.cat != 'food' &&
+                  t.cat != 'entertainment' &&
+                  t.cat != 'transport' &&
+                  t.cat != 'belanja' &&
+                  t.cat != 'income')
+            : t.cat == _categoryFilter;
+        if (!matchesCat) {
+          return false;
+        }
+      }
+
+      if (query.isEmpty) {
+        return true;
+      }
+      final String label = t.label.toLowerCase();
+      final String catLabel = _catLabel(t.cat).toLowerCase();
+      final String date = t.date.toLowerCase();
+      final String amount = t.amount.abs().toString();
+      return label.contains(query) ||
+          catLabel.contains(query) ||
+          date.contains(query) ||
+          amount.contains(query);
+    }).toList();
+  }
+
   List<TransactionItem> _transactionsForCategory(
     List<TransactionItem> transactions,
     String catKey,
@@ -342,15 +422,11 @@ class _FinanceScreenState extends State<FinanceScreen> {
                               newTransaction,
                             );
                             Navigator.of(ctx).pop();
-                            ScaffoldMessenger.of(context).showSnackBar(
-                              SnackBar(
-                                content: Text(
-                                  isIncome
-                                      ? 'Pemasukan "${newTransaction.label}" dicatat'
-                                      : 'Pengeluaran "${newTransaction.label}" dicatat',
-                                ),
-                                duration: const Duration(seconds: 2),
-                              ),
+                            showInfoSnackBar(
+                              context,
+                              isIncome
+                                  ? 'Pemasukan "${newTransaction.label}" dicatat'
+                                  : 'Pengeluaran "${newTransaction.label}" dicatat',
                             );
                           },
                           semanticLabel: isIncome
@@ -408,11 +484,9 @@ class _FinanceScreenState extends State<FinanceScreen> {
         transaction: t,
         onEdit: (updated) {
           app.updateTransaction(updated);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Perubahan pada "${updated.label}" disimpan'),
-              duration: const Duration(seconds: 2),
-            ),
+          showInfoSnackBar(
+            context,
+            'Perubahan pada "${updated.label}" disimpan',
           );
         },
         onDelete: () {
@@ -420,17 +494,13 @@ class _FinanceScreenState extends State<FinanceScreen> {
             (x) => x.id == t.id,
           );
           app.deleteTransaction(t.id);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('"${t.label}" dihapus dari riwayat'),
-              action: SnackBarAction(
-                label: 'Urungkan',
-                onPressed: () {
-                  app.restoreTransaction(t, index: removedIndex);
-                },
-              ),
-              duration: const Duration(seconds: 4),
-            ),
+          showActionSnackBar(
+            context,
+            message: '"${t.label}" dihapus dari riwayat',
+            actionLabel: 'Urungkan',
+            onAction: () {
+              app.restoreTransaction(t, index: removedIndex);
+            },
           );
         },
       ),
@@ -511,321 +581,537 @@ class _FinanceScreenState extends State<FinanceScreen> {
       ),
     ];
 
+    final List<TransactionItem> filteredTransactions = _filterTransactions(
+      transactions,
+    );
+    final List<TransactionItem> visibleTransactions = filteredTransactions
+        .take(_visibleCount)
+        .toList();
+
     return Container(
       color: c.bg,
       child: SafeArea(
-        child: SingleChildScrollView(
-          // No FAB anymore — just nav bar height + comfortable margin
-          padding: const EdgeInsets.only(
-            bottom: AppSpacing.navHeight + AppSpacing.lg,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              // ── Header ────────────────────────────────────────────────
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.md,
-                  AppSpacing.lg,
-                  AppSpacing.md,
-                  AppSpacing.xs,
-                ),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    Expanded(
+        child: CustomScrollView(
+          slivers: [
+            SliverToBoxAdapter(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // ── Header ────────────────────────────────────────────────
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.md,
+                      AppSpacing.lg,
+                      AppSpacing.md,
+                      AppSpacing.xs,
+                    ),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.center,
+                      children: [
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'Keuangan',
+                                style: AppTypography.titleLarge(c.text),
+                              ),
+                              const SizedBox(height: AppSpacing.xxs),
+                              Text(
+                                'Ringkasan ${_monthLabel(DateTime.now())}',
+                                style: AppTypography.meta(c.textMuted),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // ── Action buttons ────────────────────────────────────────
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.md,
+                      AppSpacing.xs,
+                      AppSpacing.md,
+                      AppSpacing.md,
+                    ),
+                    child: Row(
+                      children: [
+                        // + Pemasukan
+                        Expanded(
+                          flex: 42,
+                          child: _solidActionButton(
+                            c,
+                            icon: Icons.add_rounded,
+                            label: 'Pemasukan',
+                            color: c.success,
+                            tooltip: 'Tambah pemasukan',
+                            onTap: _showAddIncomeModal,
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                        // – Pengeluaran
+                        Expanded(
+                          flex: 42,
+                          child: _solidActionButton(
+                            c,
+                            icon: Icons.remove_rounded,
+                            label: 'Pengeluaran',
+                            color: c.expense,
+                            tooltip: 'Tambah pengeluaran',
+                            onTap: _showAddExpenseModal,
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                        // Scan Struk — outline, icon+label stacked, flex 16
+                        Expanded(
+                          flex: 16,
+                          child: PressableScale(
+                            onTap: widget.onScan,
+                            semanticLabel: 'Scan struk',
+                            tooltip: 'Scan struk',
+                            child: Container(
+                              height: 50,
+                              constraints: const BoxConstraints(minWidth: 44),
+                              alignment: Alignment.center,
+                              decoration: BoxDecoration(
+                                color: c.blueDim,
+                                borderRadius: BorderRadius.circular(14),
+                                border: Border.all(color: c.blue, width: 1.5),
+                              ),
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                mainAxisAlignment: MainAxisAlignment.center,
+                                children: [
+                                  Icon(
+                                    Icons.document_scanner_outlined,
+                                    size: 16,
+                                    color: c.blue,
+                                  ),
+                                  const SizedBox(height: 2),
+                                  Text(
+                                    'Scan',
+                                    style: AppTypography.micro(c.blue)
+                                        .copyWith(fontWeight: FontWeight.w600),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // ── Summary cards ─────────────────────────────────────────
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.md,
+                      0,
+                      AppSpacing.md,
+                      AppSpacing.md,
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: _summaryCard(
+                            c,
+                            Icons.call_received_outlined,
+                            'Pemasukan',
+                            totalIncome,
+                            c.success,
+                          ),
+                        ),
+                        const SizedBox(width: AppSpacing.xs),
+                        Expanded(
+                          child: _summaryCard(
+                            c,
+                            Icons.call_made_outlined,
+                            'Pengeluaran',
+                            totalExpense,
+                            c.expense,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.md,
+                      0,
+                      AppSpacing.md,
+                      AppSpacing.md,
+                    ),
+                    child: AppCard(
+                      padding: const EdgeInsets.all(AppSpacing.md),
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
                           Text(
-                            'Keuangan',
-                            style: AppTypography.titleLarge(c.text),
+                            'Saldo saat ini',
+                            style: AppTypography.meta(c.textSub),
                           ),
-                          const SizedBox(height: AppSpacing.xxs),
+                          const SizedBox(height: AppSpacing.xs),
                           Text(
-                            'Ringkasan ${_monthLabel(DateTime.now())}',
-                            style: AppTypography.meta(c.textMuted),
+                            formatRupiahSigned(app.balance),
+                            style: AppTypography.title(
+                              app.balance < 0 ? c.expense : c.text,
+                            ),
                           ),
                         ],
                       ),
                     ),
-                  ],
+                  ),
+
+                  // ── Category breakdown ────────────────────────────────────
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.md,
+                      0,
+                      AppSpacing.md,
+                      AppSpacing.md,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        const SectionLabel('Breakdown Kategori'),
+                        Column(
+                          children: cats
+                              .map(
+                                (_CategorySlice slice) => Padding(
+                                  padding: const EdgeInsets.only(
+                                    bottom: AppSpacing.xs,
+                                  ),
+                                  child: PressableScale(
+                                    onTap: () {
+                                      Navigator.of(context).push(
+                                        MaterialPageRoute(
+                                          builder: (_) => CategoryDetailScreen(
+                                            categoryLabel: slice.label,
+                                            categoryColor: slice.color,
+                                            transactions:
+                                                _transactionsForCategory(
+                                                  transactions,
+                                                  slice.catKey,
+                                                ),
+                                            onTransactionUpdated:
+                                                app.updateTransaction,
+                                            onTransactionDeleted:
+                                                app.deleteTransaction,
+                                            onTransactionRestored:
+                                                app.restoreTransaction,
+                                          ),
+                                        ),
+                                      );
+                                    },
+                                    semanticLabel:
+                                        'Lihat detail kategori ${slice.label}',
+                                    tooltip: 'Lihat detail ${slice.label}',
+                                    child: _categoryCard(c, slice),
+                                  ),
+                                ),
+                              )
+                              .toList(),
+                        ),
+                      ],
+                    ),
+                  ),
+
+                  // ── Transaction history header, search, & filters ─────────
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.md,
+                      0,
+                      AppSpacing.md,
+                      AppSpacing.xs,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            const Expanded(
+                              child: SectionLabel('Riwayat Transaksi'),
+                            ),
+                            Text(
+                              '${filteredTransactions.length} transaksi',
+                              style: AppTypography.micro(c.textMuted),
+                            ),
+                          ],
+                        ),
+                        AppSearchField(
+                          controller: _searchController,
+                          query: _searchQuery,
+                          hintText: 'Cari pemasukan atau pengeluaran...',
+                          onChanged: (String value) => setState(() {
+                            _searchQuery = value;
+                            _visibleCount = _pageSize;
+                          }),
+                          onClear: _clearSearch,
+                        ),
+                        const SizedBox(height: AppSpacing.xs),
+                        _buildFilterBar(c, transactions),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            // Riwayat dibangun lazy & terpaginasi agar daftar panjang tetap rapi.
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+              sliver: visibleTransactions.isEmpty
+                  ? SliverToBoxAdapter(
+                      child: _buildEmptyHistory(transactions.isEmpty),
+                    )
+                  : SliverList.builder(
+                      itemCount: visibleTransactions.length,
+                      itemBuilder: (BuildContext context, int index) {
+                        final TransactionItem t = visibleTransactions[index];
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+                          child: PressableScale(
+                            onTap: () => _showTransactionDetail(t),
+                            semanticLabel: 'Detail transaksi ${t.label}',
+                            tooltip: 'Lihat detail',
+                            child: _historyRow(c, t),
+                          ),
+                        );
+                      },
+                    ),
+            ),
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: AppSpacing.md),
+              sliver: SliverToBoxAdapter(
+                child: ListPaginationFooter(
+                  visibleCount: visibleTransactions.length,
+                  totalCount: filteredTransactions.length,
+                  pageSize: _pageSize,
+                  unitLabel: 'transaksi',
+                  onShowMore: () =>
+                      setState(() => _visibleCount += _pageSize),
+                  onCollapse: () => setState(() => _visibleCount = _pageSize),
                 ),
               ),
+            ),
+            // Ruang untuk bilah navigasi bawah.
+            const SliverToBoxAdapter(
+              child: SizedBox(height: AppSpacing.navHeight + AppSpacing.lg),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
 
-              // ── Action buttons ────────────────────────────────────────
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.md,
-                  AppSpacing.xs,
-                  AppSpacing.md,
-                  AppSpacing.md,
-                ),
-                child: Row(
-                  children: [
-                    // + Pemasukan (solid fill green, flex 42)
-                    Expanded(
-                      flex: 42,
-                      child: PressableScale(
-                        onTap: _showAddIncomeModal,
-                        semanticLabel: 'Tambah pemasukan',
-                        tooltip: 'Tambah pemasukan',
-                        child: Container(
-                          height: 50,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: c.success,
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.add_rounded,
-                                size: AppSpacing.iconSmall,
-                                color: c.onAccent,
-                              ),
-                              const SizedBox(width: AppSpacing.xxs),
-                              Text(
-                                'Pemasukan',
-                                style: AppTypography.label(c.onAccent)
-                                    .copyWith(fontWeight: FontWeight.w700),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: AppSpacing.xs),
-                    // – Pengeluaran (solid fill red, flex 42)
-                    Expanded(
-                      flex: 42,
-                      child: PressableScale(
-                        onTap: _showAddExpenseModal,
-                        semanticLabel: 'Tambah pengeluaran',
-                        tooltip: 'Tambah pengeluaran',
-                        child: Container(
-                          height: 50,
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: c.expense,
-                            borderRadius: BorderRadius.circular(14),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              Icon(
-                                Icons.remove_rounded,
-                                size: AppSpacing.iconSmall,
-                                color: c.onAccent,
-                              ),
-                              const SizedBox(width: AppSpacing.xxs),
-                              Text(
-                                'Pengeluaran',
-                                style: AppTypography.label(c.onAccent)
-                                    .copyWith(fontWeight: FontWeight.w700),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                    const SizedBox(width: AppSpacing.xs),
-                    // Scan Struk — outline, icon+label stacked, flex 16
-                    Expanded(
-                      flex: 16,
-                      child: PressableScale(
-                        onTap: widget.onScan,
-                        semanticLabel: 'Scan struk',
-                        tooltip: 'Scan struk',
-                        child: Container(
-                          height: 50,
-                          constraints: const BoxConstraints(minWidth: 44),
-                          alignment: Alignment.center,
-                          decoration: BoxDecoration(
-                            color: c.blueDim,
-                            borderRadius: BorderRadius.circular(14),
-                            border: Border.all(color: c.blue, width: 1.5),
-                          ),
-                          child: Column(
-                            mainAxisSize: MainAxisSize.min,
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Icon(
-                                Icons.document_scanner_outlined,
-                                size: 16,
-                                color: c.blue,
-                              ),
-                              const SizedBox(height: 2),
-                              Text(
-                                'Scan',
-                                style: AppTypography.micro(c.blue)
-                                    .copyWith(fontWeight: FontWeight.w600),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+  Widget _buildFilterBar(AppColors c, List<TransactionItem> all) {
+    final int incomeCount = all.where((TransactionItem t) => t.amount > 0).length;
+    final int expenseCount = all.where((TransactionItem t) => t.amount < 0).length;
 
-              // ── Summary cards ─────────────────────────────────────────
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.md,
-                  0,
-                  AppSpacing.md,
-                  AppSpacing.md,
+    return AppCard(
+      padding: const EdgeInsets.all(AppSpacing.xs),
+      background: c.surface,
+      borderColor: c.border.withValues(alpha: 0.55),
+      child: Container(
+        height: 48,
+        decoration: BoxDecoration(
+          color: c.surfaceHigh.withValues(alpha: 0.45),
+          borderRadius: BorderRadius.circular(AppSpacing.sm),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.xs + 2,
                 ),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: _summaryCard(
-                        c,
-                        Icons.call_received_outlined,
-                        'Pemasukan',
-                        totalIncome,
-                        c.success,
-                      ),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<_FinanceTypeFilter>(
+                    value: _typeFilter,
+                    isExpanded: true,
+                    borderRadius: BorderRadius.circular(AppSpacing.md),
+                    dropdownColor: c.surface,
+                    icon: Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      color: _typeFilter != _FinanceTypeFilter.all
+                          ? c.blue
+                          : c.textMuted,
                     ),
-                    const SizedBox(width: AppSpacing.xs),
-                    Expanded(
-                      child: _summaryCard(
-                        c,
-                        Icons.call_made_outlined,
-                        'Pengeluaran',
-                        totalExpense,
-                        c.expense,
-                      ),
+                    style: AppTypography.caption(c.text).copyWith(
+                      fontWeight: _typeFilter != _FinanceTypeFilter.all
+                          ? FontWeight.w700
+                          : FontWeight.w500,
                     ),
-                  ],
-                ),
-              ),
-
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.md,
-                  0,
-                  AppSpacing.md,
-                  AppSpacing.md,
-                ),
-                child: AppCard(
-                  padding: const EdgeInsets.all(AppSpacing.md),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        'Saldo saat ini',
-                        style: AppTypography.meta(c.textSub),
+                    onChanged: (_FinanceTypeFilter? value) {
+                      if (value != null) {
+                        setState(() {
+                          _typeFilter = value;
+                          _visibleCount = _pageSize;
+                        });
+                      }
+                    },
+                    items: [
+                      DropdownMenuItem(
+                        value: _FinanceTypeFilter.all,
+                        child: Text('Tipe · Semua (${all.length})'),
                       ),
-                      const SizedBox(height: AppSpacing.xs),
-                      Text(
-                        formatRupiahSigned(app.balance),
-                        style: AppTypography.title(
-                          app.balance < 0 ? c.expense : c.text,
-                        ),
+                      DropdownMenuItem(
+                        value: _FinanceTypeFilter.income,
+                        child: Text('Pemasukan ($incomeCount)'),
+                      ),
+                      DropdownMenuItem(
+                        value: _FinanceTypeFilter.expense,
+                        child: Text('Pengeluaran ($expenseCount)'),
                       ),
                     ],
                   ),
                 ),
               ),
-
-              // ── Category breakdown ────────────────────────────────────
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.md,
-                  0,
-                  AppSpacing.md,
-                  AppSpacing.md,
+            ),
+            Container(width: 1.5, height: 24, color: c.border),
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: AppSpacing.xs + 2,
                 ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const SectionLabel('Breakdown Kategori'),
-                    Column(
-                      children: cats
-                          .map(
-                            (_CategorySlice slice) => Padding(
-                              padding: const EdgeInsets.only(
-                                bottom: AppSpacing.xs,
-                              ),
-                              child: PressableScale(
-                                onTap: () {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) => CategoryDetailScreen(
-                                        categoryLabel: slice.label,
-                                        categoryColor: slice.color,
-                                        transactions: _transactionsForCategory(
-                                          transactions,
-                                          slice.catKey,
-                                        ),
-                                        onTransactionUpdated:
-                                            app.updateTransaction,
-                                        onTransactionDeleted:
-                                            app.deleteTransaction,
-                                        onTransactionRestored:
-                                            app.restoreTransaction,
-                                      ),
-                                    ),
-                                  );
-                                },
-                                semanticLabel:
-                                    'Lihat detail kategori ${slice.label}',
-                                tooltip: 'Lihat detail ${slice.label}',
-                                child: _categoryCard(c, slice),
-                              ),
-                            ),
-                          )
-                          .toList(),
+                child: DropdownButtonHideUnderline(
+                  child: DropdownButton<String>(
+                    value: _categoryFilter,
+                    isExpanded: true,
+                    borderRadius: BorderRadius.circular(AppSpacing.md),
+                    dropdownColor: c.surface,
+                    icon: Icon(
+                      Icons.keyboard_arrow_down_rounded,
+                      color: _categoryFilter != 'Semua' ? c.blue : c.textMuted,
                     ),
-                  ],
+                    style: AppTypography.caption(c.text).copyWith(
+                      fontWeight: _categoryFilter != 'Semua'
+                          ? FontWeight.w700
+                          : FontWeight.w500,
+                    ),
+                    onChanged: (String? value) {
+                      if (value != null) {
+                        setState(() {
+                          _categoryFilter = value;
+                          _visibleCount = _pageSize;
+                        });
+                      }
+                    },
+                    items: const [
+                      DropdownMenuItem(
+                        value: 'Semua',
+                        child: Text('Kategori · Semua'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'food',
+                        child: Text('Makan & Minum'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'entertainment',
+                        child: Text('Hiburan'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'transport',
+                        child: Text('Transport'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'belanja',
+                        child: Text('Belanja'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'income',
+                        child: Text('Pemasukan'),
+                      ),
+                      DropdownMenuItem(
+                        value: 'other',
+                        child: Text('Lainnya'),
+                      ),
+                    ],
+                  ),
                 ),
               ),
-
-              // ── Transaction history ───────────────────────────────────
-              Padding(
-                padding: const EdgeInsets.fromLTRB(
-                  AppSpacing.md,
-                  0,
-                  AppSpacing.md,
-                  0,
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const SectionLabel('Riwayat Transaksi'),
-                    if (transactions.isEmpty)
-                      const AppEmptyState(
-                        icon: Icons.receipt_long_outlined,
-                        title: 'Belum ada transaksi',
-                        message: 'Riwayat pengeluaran dan pemasukan akan muncul di sini.',
-                      )
-                    else
-                      Column(
-                        children: transactions
-                            .map(
-                              (TransactionItem t) => Padding(
-                                padding: const EdgeInsets.only(
-                                  bottom: AppSpacing.xs,
-                                ),
-                                child: PressableScale(
-                                  onTap: () => _showTransactionDetail(t),
-                                  semanticLabel: 'Detail transaksi ${t.label}',
-                                  tooltip: 'Lihat detail',
-                                  child: _historyRow(c, t),
-                                ),
-                              ),
-                            )
-                            .toList(),
-                      ),
-                  ],
+            ),
+            if (_hasActiveFilter) ...[
+              Container(width: 1.5, height: 24, color: c.border),
+              PressableScale(
+                onTap: _resetFilters,
+                tooltip: 'Reset filter keuangan',
+                semanticLabel: 'Reset filter keuangan',
+                minWidth: AppSpacing.targetCompact,
+                minHeight: AppSpacing.targetCompact,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: AppSpacing.xs,
+                  ),
+                  child: Icon(
+                    Icons.refresh_rounded,
+                    size: AppSpacing.iconSmall,
+                    color: c.blue,
+                  ),
                 ),
               ),
             ],
-          ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildEmptyHistory(bool noDataAtAll) {
+    if (noDataAtAll) {
+      return const AppEmptyState(
+        icon: Icons.receipt_long_outlined,
+        title: 'Belum ada transaksi',
+        message: 'Riwayat pengeluaran dan pemasukan akan muncul di sini.',
+      );
+    }
+    return AppEmptyState(
+      icon: Icons.search_off_rounded,
+      title: _searchQuery.trim().isNotEmpty
+          ? 'Tidak ada transaksi untuk "$_searchQuery"'
+          : 'Tidak ada transaksi sesuai filter',
+      message: 'Coba ubah kata kunci atau reset filter untuk melihat riwayat.',
+    );
+  }
+
+  Widget _solidActionButton(
+    AppColors c, {
+    required IconData icon,
+    required String label,
+    required Color color,
+    required String tooltip,
+    required VoidCallback onTap,
+  }) {
+    return PressableScale(
+      onTap: onTap,
+      semanticLabel: tooltip,
+      tooltip: tooltip,
+      child: Container(
+        height: 50,
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(14),
+        ),
+        padding: const EdgeInsets.symmetric(horizontal: AppSpacing.xs),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, size: AppSpacing.iconSmall, color: c.onAccent),
+            const SizedBox(width: AppSpacing.xxs),
+            Flexible(
+              child: Text(
+                label,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: AppTypography.label(
+                  c.onAccent,
+                ).copyWith(fontWeight: FontWeight.w700),
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -868,7 +1154,15 @@ class _FinanceScreenState extends State<FinanceScreen> {
                 Row(
                   mainAxisAlignment: MainAxisAlignment.spaceBetween,
                   children: [
-                    Text(slice.label, style: AppTypography.label(c.text)),
+                    Expanded(
+                      child: Text(
+                        slice.label,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: AppTypography.label(c.text),
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.xs),
                     Text(
                       formatRupiah(slice.amount),
                       style: AppTypography.label(slice.color)
@@ -1475,10 +1769,7 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
               minScale: 0.8,
               maxScale: 4.0,
               child: Center(
-                child: Image.file(
-                  File(imagePath),
-                  fit: BoxFit.contain,
-                ),
+                child: Image.file(File(imagePath), fit: BoxFit.contain),
               ),
             ),
             Positioned(
@@ -1487,9 +1778,7 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
               child: IconButton(
                 onPressed: () => Navigator.of(ctx).pop(),
                 icon: const Icon(Icons.close_rounded, color: Colors.white),
-                style: IconButton.styleFrom(
-                  backgroundColor: Colors.black54,
-                ),
+                style: IconButton.styleFrom(backgroundColor: Colors.black54),
                 tooltip: 'Tutup',
               ),
             ),

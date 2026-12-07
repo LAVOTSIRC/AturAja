@@ -7,6 +7,7 @@ import '../theme/app_spacing.dart';
 import '../theme/app_typography.dart';
 import '../theme/theme_scope.dart';
 import '../utils/format.dart';
+import '../utils/snackbar_helper.dart';
 import '../utils/icons.dart';
 import '../widgets/common.dart';
 
@@ -94,35 +95,26 @@ class _CategoryDetailScreenState extends State<CategoryDetailScreen> {
             if (idx != -1) _transactions[idx] = updated;
           });
           widget.onTransactionUpdated?.call(updated);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('Perubahan pada "${updated.label}" disimpan'),
-              duration: const Duration(seconds: 2),
-            ),
+          showInfoSnackBar(
+            context,
+            'Perubahan pada "${updated.label}" disimpan',
           );
         },
         onDelete: () {
           final removedIndex = _transactions.indexWhere((x) => x.id == t.id);
           setState(() => _transactions.removeWhere((x) => x.id == t.id));
           widget.onTransactionDeleted?.call(t.id);
-          ScaffoldMessenger.of(context).showSnackBar(
-            SnackBar(
-              content: Text('"${t.label}" dihapus dari riwayat'),
-              action: SnackBarAction(
-                label: 'Urungkan',
-                onPressed: () {
-                  setState(() {
-                    final insertIndex = removedIndex.clamp(
-                      0,
-                      _transactions.length,
-                    );
-                    _transactions.insert(insertIndex, t);
-                  });
-                  widget.onTransactionRestored?.call(t);
-                },
-              ),
-              duration: const Duration(seconds: 4),
-            ),
+          showActionSnackBar(
+            context,
+            message: '"${t.label}" dihapus dari riwayat',
+            actionLabel: 'Urungkan',
+            onAction: () {
+              setState(() {
+                final insertIndex = removedIndex.clamp(0, _transactions.length);
+                _transactions.insert(insertIndex, t);
+              });
+              widget.onTransactionRestored?.call(t);
+            },
           );
         },
       ),
