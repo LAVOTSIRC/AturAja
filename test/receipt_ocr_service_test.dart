@@ -165,30 +165,33 @@ void main() {
       expect(result.total, 20000);
     });
 
-    test('membersihkan prefix barcode, trailing POS flag, dan baris pembayaran', () {
-      final ReceiptOcrResult result = ReceiptOcrService.parseLocally(
-        'JL. SUDIRMAN NO. 10\n'
-        'NPWP 01.234.567.8-901.000\n'
-        'ALFAMART CABANG SUDIRMAN\n'
-        '8991002101234 Susu Ultra 7.500 A\n'
-        'Roti Tawar 12.500 *\n'
-        'Diskon Member 2.000\n'
-        'ANDA HEMAT 2.000\n'
-        'QRIS 18.000\n'
-        'KEMBALIAN 0\n'
-        'TOTAL 18.000\n',
-      );
+    test(
+      'membersihkan prefix barcode, trailing POS flag, dan baris pembayaran',
+      () {
+        final ReceiptOcrResult result = ReceiptOcrService.parseLocally(
+          'JL. SUDIRMAN NO. 10\n'
+          'NPWP 01.234.567.8-901.000\n'
+          'ALFAMART CABANG SUDIRMAN\n'
+          '8991002101234 Susu Ultra 7.500 A\n'
+          'Roti Tawar 12.500 *\n'
+          'Diskon Member 2.000\n'
+          'ANDA HEMAT 2.000\n'
+          'QRIS 18.000\n'
+          'KEMBALIAN 0\n'
+          'TOTAL 18.000\n',
+        );
 
-      expect(result.merchant, 'ALFAMART CABANG SUDIRMAN');
-      expect(result.items.map((e) => e.name), [
-        'Susu Ultra',
-        'Roti Tawar',
-        'Diskon Member',
-      ]);
-      expect(result.items.map((e) => e.amount), [7500, 12500, 2000]);
-      expect(result.items[2].isDiscount, isTrue);
-      expect(result.total, 18000);
-    });
+        expect(result.merchant, 'ALFAMART CABANG SUDIRMAN');
+        expect(result.items.map((e) => e.name), [
+          'Susu Ultra',
+          'Roti Tawar',
+          'Diskon Member',
+        ]);
+        expect(result.items.map((e) => e.amount), [7500, 12500, 2000]);
+        expect(result.items[2].isDiscount, isTrue);
+        expect(result.total, 18000);
+      },
+    );
 
     test('tahan banting terhadap No. Telp, noise background, watermark, dan template multi-baris', () {
       final ReceiptOcrResult result = ReceiptOcrService.parseLocally(
@@ -339,7 +342,9 @@ void main() {
         isFalse,
       );
       expect(
-        result.items.any((e) => e.name.toLowerCase().contains('before rounding')),
+        result.items.any(
+          (e) => e.name.toLowerCase().contains('before rounding'),
+        ),
         isFalse,
       );
       final int netSum = result.items.fold<int>(0, (s, e) => s + e.netAmount);
@@ -365,13 +370,25 @@ void main() {
   });
 
   group('ReceiptOcrService.parseDate', () {
-    test('mem-parse format YYYY-MM-DD, DD/MM/YYYY, dan bulan teks Indonesia', () {
-      expect(ReceiptOcrService.parseDate('2026-11-12'), DateTime(2026, 11, 12));
-      expect(ReceiptOcrService.parseDate('12/11/2026'), DateTime(2026, 11, 12));
-      expect(ReceiptOcrService.parseDate('27 November 2026'), DateTime(2026, 11, 27));
-      expect(ReceiptOcrService.parseDate('5 Agu 2025'), DateTime(2025, 8, 5));
-      expect(ReceiptOcrService.parseDate('31/02/2026'), isNull);
-    });
+    test(
+      'mem-parse format YYYY-MM-DD, DD/MM/YYYY, dan bulan teks Indonesia',
+      () {
+        expect(
+          ReceiptOcrService.parseDate('2026-11-12'),
+          DateTime(2026, 11, 12),
+        );
+        expect(
+          ReceiptOcrService.parseDate('12/11/2026'),
+          DateTime(2026, 11, 12),
+        );
+        expect(
+          ReceiptOcrService.parseDate('27 November 2026'),
+          DateTime(2026, 11, 27),
+        );
+        expect(ReceiptOcrService.parseDate('5 Agu 2025'), DateTime(2025, 8, 5));
+        expect(ReceiptOcrService.parseDate('31/02/2026'), isNull);
+      },
+    );
   });
 
   group('ReceiptOcrService.parseRupiahAmount', () {
@@ -410,55 +427,88 @@ void main() {
       expect(parsed.items[2].isCharge, isTrue);
     });
 
-    test('scanReceiptImage mendukung debugScanImageOverride tanpa Firebase', () async {
-      ReceiptOcrService.debugScanImageOverride = (_) async => const ReceiptOcrResult(
-        merchant: 'Mock Store',
-        total: 10000,
-        date: null,
-        items: <ReceiptItem>[ReceiptItem(name: 'Kopi', amount: 10000)],
-        rawText: 'MOCK',
-      );
-      addTearDown(() => ReceiptOcrService.debugScanImageOverride = null);
-
-      final ReceiptOcrService service = ReceiptOcrService(firebaseAI: null);
-      final ReceiptOcrResult result = await service.scanReceiptImage('dummy.jpg');
-      expect(result.merchant, 'Mock Store');
-      expect(result.total, 10000);
-    });
-
     test(
-      'mengabaikan footer terima kasih yang berdekatan dengan angka total agar tidak double',
-      () {
-        final ReceiptOcrResult result = ReceiptOcrService.parseLocally(
-          'ALFAMART\n'
-          'Aqua 600ml 4.000\n'
-          'Roti Tawar 16.000\n'
-          'TOTAL 20.000\n'
-          'TERIMAKASIH SUDAH BERBELANJA\n'
-          '20.000\n'
-          'Anda Hemat 2.000\n'
-          'QRIS 20.000\n',
+      'scanReceiptImage mendukung debugScanImageOverride tanpa Firebase',
+      () async {
+        ReceiptOcrService.debugScanImageOverride = (_) async =>
+            const ReceiptOcrResult(
+              merchant: 'Mock Store',
+              total: 10000,
+              date: null,
+              items: <ReceiptItem>[ReceiptItem(name: 'Kopi', amount: 10000)],
+              rawText: 'MOCK',
+            );
+        addTearDown(() => ReceiptOcrService.debugScanImageOverride = null);
+
+        final ReceiptOcrService service = ReceiptOcrService(firebaseAI: null);
+        final ReceiptOcrResult result = await service.scanReceiptImage(
+          'dummy.jpg',
         );
-        expect(result.items, hasLength(2));
-        expect(result.items.map((item) => item.name), [
-          'Aqua 600ml',
-          'Roti Tawar',
-        ]);
-        expect(result.total, 20000);
+        expect(result.merchant, 'Mock Store');
+        expect(result.total, 10000);
       },
     );
+
+    test('mengabaikan footer terima kasih yang berdekatan dengan angka total agar tidak double', () {
+      final ReceiptOcrResult result = ReceiptOcrService.parseLocally(
+        'ALFAMART\n'
+        'Aqua 600ml 4.000\n'
+        'Roti Tawar 16.000\n'
+        'TOTAL 20.000\n'
+        'TERIMAKASIH SUDAH BERBELANJA\n'
+        '20.000\n'
+        'Anda Hemat 2.000\n'
+        'QRIS 20.000\n',
+      );
+      expect(result.items, hasLength(2));
+      expect(result.items.map((item) => item.name), [
+        'Aqua 600ml',
+        'Roti Tawar',
+      ]);
+      expect(result.total, 20000);
+    });
   });
 
   group('ReceiptOcrService.appCheckMessage', () {
     test('memberi petunjuk debug token untuk error attestation', () {
       expect(
         ReceiptOcrService.appCheckMessage('App attestation failed'),
-        contains('Firebase App Check'),
+        contains('Verifikasi layanan'),
       );
     });
 
-    test('mengembalikan null untuk error lain', () {
+    test('mengembalikan null untuk error lain termasuk 403 non-attestation', () {
       expect(ReceiptOcrService.appCheckMessage('high demand'), isNull);
+      expect(
+        ReceiptOcrService.appCheckMessage('403 Permission denied on model'),
+        isNull,
+      );
     });
+
+    test(
+      'parseLocally mendukung e-receipt galeri dengan Total Pembayaran di atas, QRIS di header, spasi OCR, dan akhiran ,-',
+      () {
+        final ReceiptOcrResult eReceipt = ReceiptOcrService.parseLocally(
+          'KOPI KENANGAN\n'
+          'Pembayaran QRIS Berhasil\n'
+          '07 Desember 2026\n'
+          'Total Pembayaran\n'
+          'Rp 43.000,-\n'
+          'Kopi Kenangan Mantan  28. 000\n'
+          'Roti Coklat Klasik  15.000,-\n',
+        );
+        expect(eReceipt.merchant, 'KOPI KENANGAN');
+        expect(eReceipt.date, DateTime(2026, 12, 7));
+        expect(eReceipt.total, 43000);
+        expect(eReceipt.items.map((ReceiptItem e) => e.name), <String>[
+          'Kopi Kenangan Mantan',
+          'Roti Coklat Klasik',
+        ]);
+        expect(eReceipt.items.map((ReceiptItem e) => e.amount), <int>[
+          28000,
+          15000,
+        ]);
+      },
+    );
   });
 }

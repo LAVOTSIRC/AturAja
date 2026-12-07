@@ -122,13 +122,15 @@ class ReceiptOcrService {
   }
 
   @visibleForTesting
-  static Future<ReceiptOcrResult> Function(String imagePath)? debugScanImageOverride;
+  static Future<ReceiptOcrResult> Function(String imagePath)?
+  debugScanImageOverride;
 
   @visibleForTesting
   static Future<String> Function(String imagePath)? debugExtractTextOverride;
 
   @visibleForTesting
-  static Future<ReceiptOcrResult> Function(String ocrText)? debugParseTextOverride;
+  static Future<ReceiptOcrResult> Function(String ocrText)?
+  debugParseTextOverride;
 
   late final FirebaseAI? _firebaseAI;
   final String _preferredModelName;
@@ -144,7 +146,13 @@ class ReceiptOcrService {
       'is_discount': Schema.boolean(nullable: true),
       'is_charge': Schema.boolean(nullable: true),
     },
-    optionalProperties: ['name', 'amount', 'is_charge', 'is_discount', 'category'],
+    optionalProperties: [
+      'name',
+      'amount',
+      'is_charge',
+      'is_discount',
+      'category',
+    ],
   );
 
   static final Schema _receiptSchema = Schema.object(
@@ -158,7 +166,13 @@ class ReceiptOcrService {
       'raw_text': Schema.string(nullable: true),
     },
     optionalProperties: [
-      'is_valid_receipt', 'rejection_reason', 'merchant', 'total', 'date', 'items', 'raw_text',
+      'is_valid_receipt',
+      'rejection_reason',
+      'merchant',
+      'total',
+      'date',
+      'items',
+      'raw_text',
     ],
   );
 
@@ -222,12 +236,18 @@ class ReceiptOcrService {
       '   food=makanan&minuman, transport=parkir/BBM/ojek, entertainment=hiburan, '
       '   belanja=barang non-makanan, other=pajak/biaya/diskon.\n\n'
       'TOLERANSI OCR: "0" bisa "O", "l" bisa "1", spasi tidak konsisten.\n'
-      'Jangan kembalikan items kosong jika ada daftar produk yang terlihat.';
+      'STRUK DIGITAL / SCREENSHOT GALERI (QRIS, m-Banking, GoPay, OVO, Dana, ShopeePay, Grab/Gojek/Marketplace):\n'
+      '- Bukti pembayaran digital adalah struk yang VALID (is_valid_receipt: true).\n'
+      '- Jika terdapat rincian pesanan/produk, ekstrak setiap produk ke items.\n'
+      '- Jika hanya ada nama merchant/penerima dan total nominal pembayaran tanpa rincian produk, '
+      '  isi merchant dengan nama toko/penerima, isi total dengan nominal transaksi, dan buat 1 baris di items '
+      '  (name = nama toko/transaksi, amount = nominal total).\n'
+      'Jangan kembalikan items kosong jika ada daftar produk atau nominal pembayaran yang terlihat.';
 
   // System instruction untuk jalur teks (ML Kit → Gemini text mode)
   static const String _systemInstructionText =
-      'Kamu adalah AI parser spesialis struk belanja Indonesia.\n'
-      'Kamu menerima TEKS OCR mentah dari foto struk.\n'
+      'Kamu adalah AI parser spesialis struk belanja fisik maupun bukti pembayaran digital Indonesia.\n'
+      'Kamu menerima TEKS OCR mentah dari foto struk atau screenshot galeri.\n'
       'Tugasmu adalah mem-parse teks dan mengembalikan JSON sesuai schema:\n'
       '{\n'
       '  "is_valid_receipt": true, "rejection_reason": null,\n'
@@ -239,12 +259,13 @@ class ReceiptOcrService {
       '  ],\n'
       '  "raw_text": "INDOMARET · 27/11/2026"\n'
       '}\n\n'
-      'Aturan: merchant=nama toko (bukan alamat/NPWP), date=YYYY-MM-DD, '
+      'Aturan: merchant=nama toko/penerima (bukan alamat/NPWP), date=YYYY-MM-DD, '
       'amount=subtotal baris (bukan satuan), diskon→is_discount:true is_charge:false, '
       'pajak→is_charge:true is_discount:false, '
-      'ABAIKAN: TUNAI/QRIS/KEMBALI/DEBIT/BCA/GOPAY/TOTAL/SUBTOTAL/DPP/NPWP.\n'
+      'jangan jadikan baris metode bayar/kembalian (TUNAI/KEMBALI/SUBTOTAL/DPP/NPWP) sebagai item ganda. '
+      'Jika bukti bayar digital (QRIS/transfer/e-wallet) tanpa rincian produk, buat 1 item dengan nominal total.\n'
       'category: food/entertainment/transport/belanja/other.\n'
-      'Jangan kembalikan items kosong jika ada daftar produk.';
+      'Jangan kembalikan items kosong jika ada daftar produk atau nominal pembayaran.';
 
   GenerativeModel? _createModel(
     FirebaseAI firebaseAI,
@@ -261,7 +282,9 @@ class ReceiptOcrService {
         temperature: 0.1,
         maxOutputTokens: 7000,
       ),
-      systemInstruction: Content.system(systemInstruction ?? _systemInstruction),
+      systemInstruction: Content.system(
+        systemInstruction ?? _systemInstruction,
+      ),
     );
   }
 
@@ -270,12 +293,15 @@ class ReceiptOcrService {
   /// Jalur utama: kirim gambar langsung ke Gemini Vision.
   /// Fallback otomatis ke ML Kit + parseLocally jika Firebase AI tidak tersedia.
   Future<ReceiptOcrResult> scanReceiptImage(String imagePath) async {
-    final Future<ReceiptOcrResult> Function(String)? scanOverride = debugScanImageOverride;
+    final Future<ReceiptOcrResult> Function(String)? scanOverride =
+        debugScanImageOverride;
     if (scanOverride != null) return scanOverride(imagePath);
 
     final File file = File(imagePath);
     if (!file.existsSync()) {
-      throw const ReceiptOcrException('File gambar tidak ditemukan. Coba ambil foto lagi.');
+      throw const ReceiptOcrException(
+        'File gambar tidak ditemukan. Coba ambil foto lagi.',
+      );
     }
 
     final FirebaseAI? firebaseAI = _firebaseAI;
@@ -295,10 +321,7 @@ class ReceiptOcrService {
         'Periksa apakah gambar merupakan struk belanja yang valid, '
         'lalu ekstrak semua informasi keuangan yang terlihat.';
 
-    final List<String> modelsToTry = <String>[
-      _preferredModelName,
-      if (_preferredModelName != 'gemini-3.5-flash') 'gemini-3.5-flash',
-    ];
+    final List<String> modelsToTry = <String>[_preferredModelName];
 
     FirebaseAIException? lastFirebaseError;
     Object? lastError;
@@ -334,10 +357,14 @@ class ReceiptOcrService {
                 .timeout(_geminiTimeout);
 
             if (kDebugMode) {
-              debugPrint('[ReceiptOcrService] Vision response: ${response.text}');
+              debugPrint(
+                '[ReceiptOcrService] Vision response: ${response.text}',
+              );
             }
 
-            final _ParsedResponse? parsed = _tryParseResponseFull(response.text);
+            final _ParsedResponse? parsed = _tryParseResponseFull(
+              response.text,
+            );
             if (parsed == null) break;
 
             if (parsed.isValidReceipt == false) {
@@ -354,21 +381,29 @@ class ReceiptOcrService {
             // Jika metadata bagus tapi items kosong, gabungkan dengan ML Kit
             if (result.items.isEmpty && result.hasFinancialInfo) {
               try {
-                final ReceiptOcrResult localResult = await _mlKitFallback(imagePath);
+                final ReceiptOcrResult localResult = await _mlKitFallback(
+                  imagePath,
+                );
                 if (localResult.items.isNotEmpty) {
-                  return _sanitizeResult(ReceiptOcrResult(
-                    merchant: result.merchant.isNotEmpty ? result.merchant : localResult.merchant,
-                    total: result.total ?? localResult.total,
-                    date: result.date ?? localResult.date,
-                    items: localResult.items,
-                    rawText: result.rawText.isNotEmpty ? result.rawText : localResult.rawText,
-                    usedLocalFallback: localResult.usedLocalFallback,
-                    fallbackReason: localResult.usedLocalFallback
-                        ? 'AI tidak mendeteksi rincian item, sehingga daftar '
-                              'item dibaca dengan parser lokal. Periksa kembali '
-                              'daftar item dan nominal sebelum menyimpan.'
-                        : null,
-                  ));
+                  return _sanitizeResult(
+                    ReceiptOcrResult(
+                      merchant: result.merchant.isNotEmpty
+                          ? result.merchant
+                          : localResult.merchant,
+                      total: result.total ?? localResult.total,
+                      date: result.date ?? localResult.date,
+                      items: localResult.items,
+                      rawText: result.rawText.isNotEmpty
+                          ? result.rawText
+                          : localResult.rawText,
+                      usedLocalFallback: localResult.usedLocalFallback,
+                      fallbackReason: localResult.usedLocalFallback
+                          ? 'AI tidak mendeteksi rincian item, sehingga daftar '
+                                'item dibaca dengan parser lokal. Periksa kembali '
+                                'daftar item dan nominal sebelum menyimpan.'
+                          : null,
+                    ),
+                  );
                 }
               } catch (_) {}
             }
@@ -384,7 +419,9 @@ class ReceiptOcrService {
               continue;
             }
             if (kDebugMode) {
-              debugPrint('[ReceiptOcrService] Timeout $modelName, fallback ML Kit');
+              debugPrint(
+                '[ReceiptOcrService] Timeout $modelName, fallback ML Kit',
+              );
             }
             break attempts;
           } on FirebaseAIException catch (e) {
@@ -398,11 +435,8 @@ class ReceiptOcrService {
             if (appCheckMessage(e.message) != null) {
               if (!retriedAppCheck && attempt == 1) {
                 retriedAppCheck = true;
-                final bool isRateLimited = e.message.toLowerCase().contains(
-                  'too many attempts',
-                );
-                await Future<void>.delayed(const Duration(milliseconds: 1200));
-                await _tryRefreshAppCheckToken(forceRefresh: !isRateLimited);
+                await Future<void>.delayed(const Duration(milliseconds: 900));
+                await _tryRefreshAppCheckToken();
                 continue;
               }
               break attempts;
@@ -415,17 +449,16 @@ class ReceiptOcrService {
             if (appCheckMessage(errText) != null) {
               if (!retriedAppCheck && attempt == 1) {
                 retriedAppCheck = true;
-                final bool isRateLimited = errText.toLowerCase().contains(
-                  'too many attempts',
-                );
-                await Future<void>.delayed(const Duration(milliseconds: 1200));
-                await _tryRefreshAppCheckToken(forceRefresh: !isRateLimited);
+                await Future<void>.delayed(const Duration(milliseconds: 900));
+                await _tryRefreshAppCheckToken();
                 continue;
               }
               break attempts;
             }
             if (kDebugMode) {
-              debugPrint('[ReceiptOcrService] Error ($modelName, schema=$useSchema): $e');
+              debugPrint(
+                '[ReceiptOcrService] Error ($modelName, schema=$useSchema): $e',
+              );
             }
             break;
           }
@@ -447,7 +480,9 @@ class ReceiptOcrService {
             : fallback;
       }
     } catch (fallbackError) {
-      if (kDebugMode) debugPrint('[ReceiptOcrService] ML Kit fallback gagal: $fallbackError');
+      if (kDebugMode) {
+        debugPrint('[ReceiptOcrService] ML Kit fallback gagal: $fallbackError');
+      }
     }
 
     final String? checkMsg = appCheckMessage(
@@ -460,7 +495,7 @@ class ReceiptOcrService {
       throw ReceiptOcrException(
         retry
             ? 'AI sedang sibuk. Coba scan ulang beberapa saat lagi.'
-            : 'AI gagal memproses struk: ${lastFirebaseError.message}',
+            : 'Layanan AI belum dapat membaca struk ini. Pastikan foto jelas atau coba lagi beberapa saat.',
         isRetryable: retry,
       );
     }
@@ -477,14 +512,34 @@ class ReceiptOcrService {
     final Uint8List rawBytes = await File(imagePath).readAsBytes();
     final img.Image? decoded = img.decodeImage(rawBytes);
     if (decoded == null) {
-      throw const ReceiptOcrException('Gambar tidak dapat dibaca / format tidak didukung.');
+      throw const ReceiptOcrException(
+        'Gambar tidak dapat dibaca / format tidak didukung.',
+      );
     }
 
     img.Image oriented = img.bakeOrientation(decoded);
 
-    if (oriented.width > _maxImageSide || oriented.height > _maxImageSide) {
-      final double scale = _maxImageSide /
-          (oriented.width > oriented.height ? oriented.width : oriented.height);
+    // Jika PNG transparan dari galeri, beri latar putih sebelum encode ke JPEG
+    // agar teks gelap di atas alpha transparan tidak berubah menjadi hitam pekat.
+    if (oriented.hasAlpha) {
+      final img.Image whiteBg = img.Image(
+        width: oriented.width,
+        height: oriented.height,
+      );
+      img.fill(whiteBg, color: img.ColorRgb8(255, 255, 255));
+      img.compositeImage(whiteBg, oriented);
+      oriented = whiteBg;
+    }
+
+    // Pertahankan resolusi horizontal screenshot panjang dari galeri (e-receipt)
+    // supaya angka nominal kecil tetap tajam terbaca.
+    final bool isTallScreenshot = oriented.height > oriented.width * 2;
+    final int maxWidth = isTallScreenshot ? 1200 : _maxImageSide;
+    final int maxHeight = isTallScreenshot ? 3200 : _maxImageSide;
+    if (oriented.width > maxWidth || oriented.height > maxHeight) {
+      final double scaleW = maxWidth / oriented.width;
+      final double scaleH = maxHeight / oriented.height;
+      final double scale = scaleW < scaleH ? scaleW : scaleH;
       oriented = img.copyResize(
         oriented,
         width: (oriented.width * scale).round(),
@@ -493,7 +548,7 @@ class ReceiptOcrService {
       );
     }
 
-    return Uint8List.fromList(img.encodeJpg(oriented, quality: 85));
+    return Uint8List.fromList(img.encodeJpg(oriented, quality: 88));
   }
 
   // ── Fallback: ML Kit + Gemini text ──────────────────────────────────────
@@ -506,24 +561,22 @@ class ReceiptOcrService {
     return parseText(text);
   }
 
-  static ReceiptOcrResult _withFallback(
-    ReceiptOcrResult r, {
-    String? reason,
-  }) => ReceiptOcrResult(
-    merchant: r.merchant,
-    total: r.total,
-    date: r.date,
-    items: r.items,
-    rawText: r.rawText,
-    usedLocalFallback: true,
-    fallbackReason: reason ?? r.fallbackReason,
-  );
+  static ReceiptOcrResult _withFallback(ReceiptOcrResult r, {String? reason}) =>
+      ReceiptOcrResult(
+        merchant: r.merchant,
+        total: r.total,
+        date: r.date,
+        items: r.items,
+        rawText: r.rawText,
+        usedLocalFallback: true,
+        fallbackReason: reason ?? r.fallbackReason,
+      );
 
-  static Future<void> _tryRefreshAppCheckToken({
-    required bool forceRefresh,
-  }) async {
+  static Future<void> _tryRefreshAppCheckToken() async {
     try {
-      await FirebaseAppCheck.instance.getToken(forceRefresh);
+      // Gunakan token cache (false), JANGAN forceRefresh (true) agar perangkat
+      // tidak terkena rate-limit "Too many attempts" dari layanan verifikasi.
+      await FirebaseAppCheck.instance.getToken(false);
     } catch (error) {
       if (kDebugMode) {
         debugPrint('[ReceiptOcrService] Refresh App Check token gagal: $error');
@@ -538,21 +591,20 @@ class ReceiptOcrService {
     final String rawError =
         lastError?.toString() ?? lastFirebaseError?.message ?? '';
     if (appCheckMessage(rawError) != null) {
-      return 'Verifikasi Firebase App Check gagal saat menghubungi Gemini, '
-          'struk dibaca dengan parser lokal. Periksa kembali daftar item '
-          'dan nominal sebelum menyimpan.';
+      return 'Verifikasi layanan gagal, struk dibaca dalam mode offline. '
+          'Periksa kembali daftar item dan nominal sebelum menyimpan.';
     }
     if (lastError is TimeoutException) {
-      return 'Koneksi ke Gemini melebihi batas waktu, struk dibaca dengan '
-          'parser lokal. Periksa kembali daftar item dan nominal sebelum '
+      return 'Koneksi ke layanan AI melebihi batas waktu, struk dibaca dalam '
+          'mode offline. Periksa kembali daftar item dan nominal sebelum '
           'menyimpan.';
     }
     if (lastFirebaseError != null && _isTransient(lastFirebaseError)) {
-      return 'Server Gemini sedang sibuk, struk dibaca dengan parser lokal. '
+      return 'Layanan AI sedang sibuk, struk dibaca dalam mode offline. '
           'Periksa kembali daftar item dan nominal sebelum menyimpan.';
     }
-    return 'Gemini tidak dapat dihubungi saat ini, struk dibaca dengan '
-        'parser lokal. Periksa kembali daftar item dan nominal sebelum '
+    return 'Layanan AI tidak dapat dihubungi saat ini, struk dibaca dalam '
+        'mode offline. Periksa kembali daftar item dan nominal sebelum '
         'menyimpan.';
   }
 
@@ -562,18 +614,23 @@ class ReceiptOcrService {
       scanReceiptImage(imagePath);
 
   Future<String> extractText(String imagePath) async {
-    final Future<String> Function(String)? extractOverride = debugExtractTextOverride;
+    final Future<String> Function(String)? extractOverride =
+        debugExtractTextOverride;
     if (extractOverride != null) return extractOverride(imagePath);
 
     final File file = File(imagePath);
     if (!file.existsSync()) {
-      throw const ReceiptOcrException('File gambar tidak ditemukan. Coba ambil foto lagi.');
+      throw const ReceiptOcrException(
+        'File gambar tidak ditemukan. Coba ambil foto lagi.',
+      );
     }
 
     final String text;
     try {
       final InputImage inputImage = InputImage.fromFilePath(imagePath);
-      final RecognizedText result = await _textRecognizer.processImage(inputImage);
+      final RecognizedText result = await _textRecognizer.processImage(
+        inputImage,
+      );
       text = _reconstructLines(result);
     } on ReceiptOcrException {
       rethrow;
@@ -602,7 +659,8 @@ class ReceiptOcrService {
   }
 
   Future<ReceiptOcrResult> parseText(String ocrText) async {
-    final Future<ReceiptOcrResult> Function(String)? parseOverride = debugParseTextOverride;
+    final Future<ReceiptOcrResult> Function(String)? parseOverride =
+        debugParseTextOverride;
     if (parseOverride != null) return parseOverride(ocrText);
 
     final ReceiptOcrResult localResult = parseLocally(ocrText);
@@ -617,10 +675,7 @@ class ReceiptOcrService {
         'Parse struk berikut dan kembalikan JSON sesuai schema.\n\n'
         '=== TEKS OCR STRUK ===\n$trimmedText\n=== AKHIR TEKS ===';
 
-    final List<String> modelsToTry = <String>[
-      _preferredModelName,
-      if (_preferredModelName != 'gemini-3.5-flash') 'gemini-3.5-flash',
-    ];
+    final List<String> modelsToTry = <String>[_preferredModelName];
 
     for (final String modelName in modelsToTry) {
       final GenerativeModel? model = _createModel(
@@ -631,7 +686,9 @@ class ReceiptOcrService {
       if (model == null) continue;
 
       try {
-        if (kDebugMode) debugPrint('[ReceiptOcrService] Text parse: $modelName ...');
+        if (kDebugMode) {
+          debugPrint('[ReceiptOcrService] Text parse: $modelName ...');
+        }
         final GenerateContentResponse response = await model
             .generateContent([Content.text(userPrompt)])
             .timeout(_geminiTimeout);
@@ -641,14 +698,20 @@ class ReceiptOcrService {
 
         final ReceiptOcrResult result = _sanitizeResult(parsed.result);
         if (result.items.isEmpty && localResult.items.isNotEmpty) {
-          return _sanitizeResult(ReceiptOcrResult(
-            merchant: result.merchant.isNotEmpty ? result.merchant : localResult.merchant,
-            total: result.total ?? localResult.total,
-            date: result.date ?? localResult.date,
-            items: localResult.items,
-            rawText: result.rawText.isNotEmpty ? result.rawText : localResult.rawText,
-            usedLocalFallback: true,
-          ));
+          return _sanitizeResult(
+            ReceiptOcrResult(
+              merchant: result.merchant.isNotEmpty
+                  ? result.merchant
+                  : localResult.merchant,
+              total: result.total ?? localResult.total,
+              date: result.date ?? localResult.date,
+              items: localResult.items,
+              rawText: result.rawText.isNotEmpty
+                  ? result.rawText
+                  : localResult.rawText,
+              usedLocalFallback: true,
+            ),
+          );
         }
         return result.items.isEmpty && localResult.items.isNotEmpty
             ? _withFallback(localResult)
@@ -666,7 +729,8 @@ class ReceiptOcrService {
   // ── Rekonstruksi baris berbasis bounding box ─────────────────────────────
 
   @visibleForTesting
-  static String reconstructLines(RecognizedText result) => _reconstructLines(result);
+  static String reconstructLines(RecognizedText result) =>
+      _reconstructLines(result);
 
   @visibleForTesting
   static String reconstructLineBoxes(
@@ -688,7 +752,7 @@ class ReceiptOcrService {
       for (final group in groups) {
         final double groupCenter =
             group.fold(0.0, (s, l) => s + (l.top + l.bottom) / 2) /
-                group.length;
+            group.length;
         if (((line.top + line.bottom) / 2 - groupCenter).abs() <=
             groupThreshold) {
           group.add(line);
@@ -712,12 +776,14 @@ class ReceiptOcrService {
     for (final block in result.blocks) {
       for (final line in block.lines) {
         final rect = line.boundingBox;
-        allLines.add(ReceiptTextBox(
-          text: line.text,
-          top: rect.top.toDouble(),
-          bottom: rect.bottom.toDouble(),
-          left: rect.left.toDouble(),
-        ));
+        allLines.add(
+          ReceiptTextBox(
+            text: line.text,
+            top: rect.top.toDouble(),
+            bottom: rect.bottom.toDouble(),
+            left: rect.left.toDouble(),
+          ),
+        );
       }
     }
     return reconstructLineBoxes(allLines, fallbackText: result.text);
@@ -733,6 +799,13 @@ class ReceiptOcrService {
       final int nl = clean.indexOf('\n');
       final int last = clean.lastIndexOf('```');
       if (nl != -1 && last > nl) clean = clean.substring(nl + 1, last).trim();
+    }
+    if (!clean.startsWith('{')) {
+      final int firstBrace = clean.indexOf('{');
+      final int lastBrace = clean.lastIndexOf('}');
+      if (firstBrace != -1 && lastBrace > firstBrace) {
+        clean = clean.substring(firstBrace, lastBrace + 1);
+      }
     }
 
     final dynamic decoded;
@@ -796,17 +869,22 @@ class ReceiptOcrService {
       final int? amount = _int(item['amount']);
       if (name != null && name.isNotEmpty && amount != null && amount > 0) {
         final bool isCharge = item['is_charge'] == true;
-        final bool isDiscount = item['is_discount'] == true || _isDiscount(name);
-        result.add(ReceiptItem(
-          name: name,
-          amount: amount,
-          isCharge: isCharge || isDiscount,
-          isDiscount: isDiscount,
-          categoryKey: receiptExpenseCategory(
-            name,
-            suggestedKey: item['category'] is String ? item['category'] as String : null,
+        final bool isDiscount =
+            item['is_discount'] == true || _isDiscount(name);
+        result.add(
+          ReceiptItem(
+            name: name,
+            amount: amount,
+            isCharge: isCharge || isDiscount,
+            isDiscount: isDiscount,
+            categoryKey: receiptExpenseCategory(
+              name,
+              suggestedKey: item['category'] is String
+                  ? item['category'] as String
+                  : null,
+            ),
           ),
-        ));
+        );
       }
     }
     return result;
@@ -826,7 +904,9 @@ class ReceiptOcrService {
     if (iso != null && _isValidYear(iso.year)) return iso;
 
     // 2. YYYY[-/.]MM[-/.]DD (prioritas tinggi, cegah ambiguitas tahun)
-    final RegExpMatch? ymdMatch = RegExp(r'\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b').firstMatch(s);
+    final RegExpMatch? ymdMatch = RegExp(
+      r'\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b',
+    ).firstMatch(s);
     if (ymdMatch != null) {
       final DateTime? dt = _makeDate(
         int.parse(ymdMatch.group(1)!),
@@ -837,7 +917,9 @@ class ReceiptOcrService {
     }
 
     // 3. DD[-/.]MM[-/.]YYYY atau DD[-/.]MM[-/.]YY
-    final RegExpMatch? dmyMatch = RegExp(r'\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})\b').firstMatch(s);
+    final RegExpMatch? dmyMatch = RegExp(
+      r'\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})\b',
+    ).firstMatch(s);
     if (dmyMatch != null) {
       int year = int.parse(dmyMatch.group(3)!);
       if (year < 100) year += 2000;
@@ -850,7 +932,9 @@ class ReceiptOcrService {
     }
 
     // 4. "27 November 2026" / "27 Nov 2026"
-    final RegExpMatch? textMatch = RegExp(r'\b(\d{1,2})\s+([A-Za-z]{3,})\s+(\d{4})\b').firstMatch(s);
+    final RegExpMatch? textMatch = RegExp(
+      r'\b(\d{1,2})\s+([A-Za-z]{3,})\s+(\d{4})\b',
+    ).firstMatch(s);
     if (textMatch != null) {
       final int? month = _monthFromName(textMatch.group(2)!);
       if (month != null) {
@@ -872,10 +956,14 @@ class ReceiptOcrService {
   }
 
   static DateTime? _makeDate(int year, int month, int day) {
-    if (!_isValidYear(year) || month < 1 || month > 12 || day < 1 || day > 31) return null;
+    if (!_isValidYear(year) || month < 1 || month > 12 || day < 1 || day > 31) {
+      return null;
+    }
     try {
       final DateTime dt = DateTime(year, month, day);
-      return (dt.year == year && dt.month == month && dt.day == day) ? dt : null;
+      return (dt.year == year && dt.month == month && dt.day == day)
+          ? dt
+          : null;
     } catch (_) {
       return null;
     }
@@ -883,18 +971,43 @@ class ReceiptOcrService {
 
   static int? _monthFromName(String name) {
     const Map<String, int> months = {
-      'jan': 1, 'januari': 1, 'january': 1,
-      'feb': 2, 'februari': 2, 'february': 2,
-      'mar': 3, 'maret': 3, 'march': 3,
-      'apr': 4, 'april': 4,
-      'mei': 5, 'may': 5,
-      'jun': 6, 'juni': 6, 'june': 6,
-      'jul': 7, 'juli': 7, 'july': 7,
-      'agu': 8, 'agus': 8, 'agustus': 8, 'aug': 8, 'august': 8,
-      'sep': 9, 'sept': 9, 'september': 9,
-      'okt': 10, 'oktober': 10, 'oct': 10, 'october': 10,
-      'nov': 11, 'november': 11,
-      'des': 12, 'desember': 12, 'dec': 12, 'december': 12,
+      'jan': 1,
+      'januari': 1,
+      'january': 1,
+      'feb': 2,
+      'februari': 2,
+      'february': 2,
+      'mar': 3,
+      'maret': 3,
+      'march': 3,
+      'apr': 4,
+      'april': 4,
+      'mei': 5,
+      'may': 5,
+      'jun': 6,
+      'juni': 6,
+      'june': 6,
+      'jul': 7,
+      'juli': 7,
+      'july': 7,
+      'agu': 8,
+      'agus': 8,
+      'agustus': 8,
+      'aug': 8,
+      'august': 8,
+      'sep': 9,
+      'sept': 9,
+      'september': 9,
+      'okt': 10,
+      'oktober': 10,
+      'oct': 10,
+      'october': 10,
+      'nov': 11,
+      'november': 11,
+      'des': 12,
+      'desember': 12,
+      'dec': 12,
+      'december': 12,
     };
     return months[name.toLowerCase()];
   }
@@ -920,14 +1033,21 @@ class ReceiptOcrService {
   static int? _parseRupiahAmount(String raw) {
     String s = raw.trim();
     s = s.replaceAll(RegExp(r'^[Rr][Pp]\.?\s*'), '');
-    // Hapus trailing POS flag (A, B, *, (P))
+    // Hapus akhiran rupiah ",-" / ".-" serta trailing POS flag (A, B, *, (P))
+    s = s.replaceAll(RegExp(r'[,.]-\s*$'), '');
     s = s.replaceAll(RegExp(r'\s+[A-Z*]\s*$'), '');
     s = s.replaceAll(RegExp(r'\s+\(P\)\s*$'), '');
+    // Rapikan spasi di sekitar titik/koma ribuan akibat OCR (mis. "15. 000")
+    s = s.replaceAllMapped(
+      RegExp(r'(\d)\s*([.,])\s*(\d{3}\b)'),
+      (Match m) => '${m[1]}${m[2]}${m[3]}',
+    );
     s = s.trim();
     if (s.isEmpty) return null;
 
     // Tangani desimal sen di akhir (,00 atau .00) → potong sebelum parse
-    final RegExpMatch? decimalEnd = RegExp(r'^([\d.,]+)[,.](\d{2})$').firstMatch(s);
+    final RegExpMatch? decimalEnd = RegExp(r'^([\d.,]+)[,.](\d{2})$')
+        .firstMatch(s);
     if (decimalEnd != null) {
       s = decimalEnd.group(1)!;
     }
@@ -963,11 +1083,11 @@ class ReceiptOcrService {
         lower.contains('app check') ||
         lower.contains('appcheck') ||
         lower.contains('app_check') ||
+        lower.contains('firebaseappcheck') ||
         lower.contains('too many attempts') ||
-        lower.contains('attestation') ||
-        (lower.contains('403') && (lower.contains('permission') || lower.contains('denied')));
+        lower.contains('attestation');
     if (!appCheckRelated) return null;
-    return 'Akses Gemini sedang ditolak oleh Firebase App Check, dan teks '
+    return 'Verifikasi layanan sedang ditolak, dan teks '
         'yang terbaca belum cukup untuk membuat transaksi. Gunakan foto yang '
         'lebih jelas atau tambahkan item secara manual.';
   }
@@ -1031,7 +1151,10 @@ class ReceiptOcrService {
 
     int? cleanTotal = result.total;
     if ((cleanTotal == null || cleanTotal <= 0) && cleanItems.isNotEmpty) {
-      cleanTotal = cleanItems.fold<int>(0, (int s, ReceiptItem i) => s + i.netAmount);
+      cleanTotal = cleanItems.fold<int>(
+        0,
+        (int s, ReceiptItem i) => s + i.netAmount,
+      );
     }
 
     return ReceiptOcrResult(
@@ -1066,23 +1189,38 @@ class ReceiptOcrService {
       break;
     }
 
-    // ── Deteksi total (cek word boundary agar "Item : 4  TOTAL :Rp 37.000" juga terbaca) ──
+    // ── Deteksi total (mendukung 1 baris maupun label di atas & angka di bawah pada e-receipt) ──
     final RegExp finalTotal = RegExp(
-      r'\b(?:grand\s+total|total(?:\s+(?:akhir|bayar|tagihan|belanja))?|jumlah\s+tagihan)\b',
+      r'\b(?:grand\s+total|total(?:\s+(?:akhir|bayar|pembayaran|transaksi|tagihan|belanja|harga))?|jumlah\s+(?:tagihan|bayar|pembayaran)|nominal(?:\s+(?:transaksi|pembayaran|bayar))?)\b',
+      caseSensitive: false,
+    );
+    final RegExp nonMoneyTotalMeta = RegExp(
+      r'\b(?:total\s+(?:item|qty|kuantitas|diskon|hemat))\b',
       caseSensitive: false,
     );
     int? total;
-    for (final String line in lines.reversed) {
-      if (!finalTotal.hasMatch(line)) continue;
+    for (int i = lines.length - 1; i >= 0; i--) {
+      final String line = lines[i];
+      if (!finalTotal.hasMatch(line) || nonMoneyTotalMeta.hasMatch(line)) {
+        continue;
+      }
       total = _lastAmount(line);
+      if (total == null && i + 1 < lines.length) {
+        final String nextLine = lines[i + 1];
+        if (RegExp(r'^(?:rp\.?\s*)?\d[\d.,\s]*(:?[,.]-)?$', caseSensitive: false)
+            .hasMatch(nextLine)) {
+          total = _parseRupiahAmount(nextLine);
+        }
+      }
       if (total != null) break;
     }
 
     // ── Segmentasi 3 Zona: Header -> Body (Daftar Item) -> Summary/Footer ──
-    // Zona Footer/Summary dimulai saat ketemu TOTAL / TUNAI / KEMBALI / TERIMA KASIH
+    // Jangan masukkan "qris" atau "total item/qty" ke pemutus loop agar struk
+    // yang memuat tulisan QRIS di header atau e-receipt tetap membaca daftar item.
     final RegExp footerStartLine = RegExp(
-      r'\b(?:total(?:\s+(?:akhir|bayar|tagihan|belanja))?|grand\s+total|'
-      r'tunai|kembali|kembalian|uang\s+kembali|qris|terima\s*kasih|terimakasih)\b',
+      r'\b(?:grand\s+total|total(?:\s+(?:akhir|bayar|pembayaran|tagihan|belanja))?|'
+      r'tunai|kembali|kembalian|uang\s+kembali|terima\s*kasih|terimakasih)\b',
       caseSensitive: false,
     );
 
@@ -1106,8 +1244,21 @@ class ReceiptOcrService {
       caseSensitive: false,
     );
     const List<String> chargeWords = <String>[
-      'ppn', 'pb1', 'pajak', 'tax', 'vat', 'service', 'admin', 'ongkir',
-      'diskon', 'potongan', 'disc', 'tip', 'gratuity', 'rounding', 'pembulatan',
+      'ppn',
+      'pb1',
+      'pajak',
+      'tax',
+      'vat',
+      'service',
+      'admin',
+      'ongkir',
+      'diskon',
+      'potongan',
+      'disc',
+      'tip',
+      'gratuity',
+      'rounding',
+      'pembulatan',
     ];
 
     final RegExp numberedItem = RegExp(r'^\d+[.)]\s+(?=[A-Za-z])');
@@ -1125,7 +1276,10 @@ class ReceiptOcrService {
       caseSensitive: false,
     );
     final RegExp barcodePrefix = RegExp(r'^\d{8,13}\s+');
-    final RegExp leadingQtyPrefix = RegExp(r'^\d+\s*[x×]\s+', caseSensitive: false);
+    final RegExp leadingQtyPrefix = RegExp(
+      r'^\d+\s*[x×]\s+',
+      caseSensitive: false,
+    );
     final RegExp textDateLine = RegExp(
       r'\b\d{1,2}\s+(?:jan|januari|january|feb|februari|february|mar|maret|march|apr|april|mei|may|jun|juni|june|jul|juli|july|agu|agus|agustus|aug|august|sep|sept|september|okt|oktober|oct|october|nov|november|des|desember|dec|december)\s+\d{4}\b',
       caseSensitive: false,
@@ -1159,11 +1313,18 @@ class ReceiptOcrService {
     for (int idx = bodyStartIndex; idx < lines.length; idx++) {
       String line = lines[idx].replaceFirst(barcodePrefix, '');
 
-      // Begitu masuk zona Summary/Footer (TOTAL, TUNAI, KEMBALI, TERIMA KASIH), hentikan ekstraksi item
-      // (kecuali "Sub Total" karena PPN/Service Charge sering berada setelah Sub Total)
+      // Begitu masuk zona Summary/Footer (TOTAL, TUNAI, KEMBALI, TERIMA KASIH)
+      // setelah item terbaca, hentikan ekstraksi item agar kembalian/footer tidak masuk.
+      // Jika belum ada item sama sekali (mis. e-receipt menaruh "Total Pembayaran"
+      // di bagian atas sebelum rincian pesanan), lewati baris tersebut tanpa memutus loop.
       if (!RegExp(r'\bsub\s*total\b', caseSensitive: false).hasMatch(line) &&
+          !nonMoneyTotalMeta.hasMatch(line) &&
           footerStartLine.hasMatch(line)) {
-        break;
+        if (items.isNotEmpty) {
+          break;
+        }
+        pendingName = null;
+        continue;
       }
 
       if (summaryLine.hasMatch(line) ||
@@ -1178,17 +1339,28 @@ class ReceiptOcrService {
       }
 
       final String itemLine = line.replaceFirst(numberedItem, '');
-      final String cleanedLine = itemLine.replaceAll(RegExp(r'\s+[A-Z*]\s*$'), '');
-      final int? amount = priceSuffix.hasMatch(cleanedLine) ? _lastAmount(cleanedLine) : null;
+      final String cleanedLine = itemLine
+          .replaceAll(RegExp(r'[,.]-\s*$'), '')
+          .replaceAll(RegExp(r'\s+(?:[A-Z*]|\(P\))\s*$'), '')
+          .replaceAllMapped(
+            RegExp(r'(\d)\s*([.,])\s*(\d{3}\b)'),
+            (Match m) => '${m[1]}${m[2]}${m[3]}',
+          );
+      final int? amount = priceSuffix.hasMatch(cleanedLine)
+          ? _lastAmount(cleanedLine)
+          : null;
       if (amount == null || amount <= 0) {
         final String candidate = itemLine.trim();
-        pendingName = RegExp(r'^[A-Za-z]{2,}').hasMatch(candidate) ? candidate : null;
+        pendingName = RegExp(r'^[A-Za-z]{2,}').hasMatch(candidate)
+            ? candidate
+            : null;
         continue;
       }
 
       String inlineName = cleanedLine.replaceFirst(priceSuffix, '').trim();
       final bool isQtyLine = quantityLine.hasMatch(cleanedLine);
-      final bool separatePrice = (isQtyLine && pendingName != null) || inlineName.isEmpty;
+      final bool separatePrice =
+          (isQtyLine && pendingName != null) || inlineName.isEmpty;
 
       String? name = separatePrice ? pendingName : inlineName;
       pendingName = null;
@@ -1196,40 +1368,58 @@ class ReceiptOcrService {
       if (name == null) continue;
       name = name.replaceFirst(leadingQtyPrefix, '').trim();
       name = name.replaceAll(RegExp(r'\s+(?:rp\.?\s*)?\d[\d.,]*$'), '').trim();
-      name = name.replaceFirst(RegExp(r'^[A-Z]{2,5}\s{2,}(?=\d+[.)]\s)'), '').replaceFirst(numberedItem, '').trim();
+      name = name
+          .replaceFirst(RegExp(r'^[A-Z]{2,5}\s{2,}(?=\d+[.)]\s)'), '')
+          .replaceFirst(numberedItem, '')
+          .trim();
 
       if (!RegExp(r'[A-Za-z]{2,}').hasMatch(name)) continue;
       final String lower = name.toLowerCase();
       final bool isNegativeRounding =
           (lower.contains('rounding') || lower.contains('pembulatan')) &&
-              RegExp(r'-\s*\d[\d.,]*\s*$').hasMatch(cleanedLine);
+          RegExp(r'-\s*\d[\d.,]*\s*$').hasMatch(cleanedLine);
       final bool disc = _isDiscount(name) || isNegativeRounding;
-      items.add(ReceiptItem(
-        name: name,
-        amount: amount,
-        isCharge: disc || chargeWords.any(lower.contains),
-        isDiscount: disc,
-        categoryKey: receiptExpenseCategory(name),
-      ));
+      items.add(
+        ReceiptItem(
+          name: name,
+          amount: amount,
+          isCharge: disc || chargeWords.any(lower.contains),
+          isDiscount: disc,
+          categoryKey: receiptExpenseCategory(name),
+        ),
+      );
     }
 
     if ((total == null || total <= 0) && items.isNotEmpty) {
-      total = items.fold<int>(0, (int sum, ReceiptItem item) => sum + item.netAmount);
+      total = items.fold<int>(
+        0,
+        (int sum, ReceiptItem item) => sum + item.netAmount,
+      );
     }
 
     final DateTime? date = _findDateInLines(lines);
-    return _sanitizeResult(ReceiptOcrResult(
-      merchant: merchant,
-      total: total,
-      date: date,
-      items: items,
-      rawText: lines.take(3).join(' | '),
-      usedLocalFallback: true,
-    ));
+    return _sanitizeResult(
+      ReceiptOcrResult(
+        merchant: merchant,
+        total: total,
+        date: date,
+        items: items,
+        rawText: lines.take(3).join(' | '),
+        usedLocalFallback: true,
+      ),
+    );
   }
 
   static int? _lastAmount(String line) {
-    final RegExpMatch? match = RegExp(r'(\d[\d.,]*)\s*$').firstMatch(line.trim());
+    final String cleaned = line
+        .trim()
+        .replaceAll(RegExp(r'[,.]-\s*$'), '')
+        .replaceAll(RegExp(r'\s+(?:[A-Z*]|\(P\))\s*$'), '')
+        .replaceAllMapped(
+          RegExp(r'(\d)\s*([.,])\s*(\d{3}\b)'),
+          (Match m) => '${m[1]}${m[2]}${m[3]}',
+        );
+    final RegExpMatch? match = RegExp(r'(\d[\d.,]*)\s*$').firstMatch(cleaned);
     if (match == null) return null;
     return _parseRupiahAmount(match.group(1)!);
   }
@@ -1237,7 +1427,9 @@ class ReceiptOcrService {
   static DateTime? _findDateInLines(List<String> lines) {
     for (final String line in lines) {
       // YYYY[-/.]MM[-/.]DD (prioritas)
-      final RegExpMatch? ymdMatch = RegExp(r'\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b').firstMatch(line);
+      final RegExpMatch? ymdMatch = RegExp(
+        r'\b(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})\b',
+      ).firstMatch(line);
       if (ymdMatch != null) {
         final DateTime? dt = _makeDate(
           int.parse(ymdMatch.group(1)!),
@@ -1248,20 +1440,32 @@ class ReceiptOcrService {
       }
 
       // DD[-/.]MM[-/.]YYYY
-      final RegExpMatch? dmyMatch = RegExp(r'\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})\b').firstMatch(line);
+      final RegExpMatch? dmyMatch = RegExp(
+        r'\b(\d{1,2})[-/.](\d{1,2})[-/.](\d{2,4})\b',
+      ).firstMatch(line);
       if (dmyMatch != null) {
         int year = int.parse(dmyMatch.group(3)!);
         if (year < 100) year += 2000;
-        final DateTime? dt = _makeDate(year, int.parse(dmyMatch.group(2)!), int.parse(dmyMatch.group(1)!));
+        final DateTime? dt = _makeDate(
+          year,
+          int.parse(dmyMatch.group(2)!),
+          int.parse(dmyMatch.group(1)!),
+        );
         if (dt != null) return dt;
       }
 
       // "27 November 2026"
-      final RegExpMatch? textMatch = RegExp(r'\b(\d{1,2})\s+([A-Za-z]{3,})\s+(\d{4})\b').firstMatch(line);
+      final RegExpMatch? textMatch = RegExp(
+        r'\b(\d{1,2})\s+([A-Za-z]{3,})\s+(\d{4})\b',
+      ).firstMatch(line);
       if (textMatch != null) {
         final int? month = _monthFromName(textMatch.group(2)!);
         if (month != null) {
-          final DateTime? dt = _makeDate(int.parse(textMatch.group(3)!), month, int.parse(textMatch.group(1)!));
+          final DateTime? dt = _makeDate(
+            int.parse(textMatch.group(3)!),
+            month,
+            int.parse(textMatch.group(1)!),
+          );
           if (dt != null) return dt;
         }
       }
@@ -1285,7 +1489,10 @@ class ReceiptOcrService {
     if (!hasProduct) return true;
 
     if (result.total != null && result.total! > 0) {
-      final int itemSum = result.items.fold(0, (int s, ReceiptItem i) => s + i.netAmount);
+      final int itemSum = result.items.fold(
+        0,
+        (int s, ReceiptItem i) => s + i.netAmount,
+      );
       if (itemSum > 0) {
         final double ratio = (result.total! - itemSum).abs() / itemSum;
         if (ratio > 0.05 && (result.total! - itemSum).abs() > 1000) return true;
