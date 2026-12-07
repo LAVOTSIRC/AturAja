@@ -160,7 +160,7 @@ class _NlpSimulationScreenState extends State<NlpSimulationScreen> {
                             ),
                             const SizedBox(height: AppSpacing.xxs),
                             Text(
-                              'Demo keyword matching lokal, bukan model AI produksi.',
+                              'Simulasi deteksi cepat untuk mencoba cara kerja pembacaan catatan.',
                               style: AppTypography.meta(c.textMuted),
                             ),
                           ],
@@ -172,8 +172,8 @@ class _NlpSimulationScreenState extends State<NlpSimulationScreen> {
                 const SizedBox(height: AppSpacing.lg),
                 const SectionLabel('Coba Brain Dump'),
                 Text(
-                  'Halaman ini hanya mendemonstrasikan klasifikasi sederhana. '
-                  'Brain Dump utama menggunakan Gemini.',
+                  'Halaman ini menampilkan simulasi pembacaan catatan sederhana '
+                  'sebelum mencoba Brain Dump utama.',
                   style: AppTypography.meta(c.textMuted),
                 ),
                 const SizedBox(height: AppSpacing.sm),

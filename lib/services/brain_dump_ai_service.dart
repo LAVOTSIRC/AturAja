@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:firebase_ai/firebase_ai.dart';
 
+import '../utils/task_schedule.dart';
+
 enum BrainDumpItemType {
   income,
   expense,
@@ -210,9 +212,16 @@ class BrainDumpAiService {
       'dan nominal rencana tugas bukan nominal transaksi. Gunakan integer rupiah '
       'untuk transaksi. Jika nominal transaksi belum diketahui, biarkan amount null. '
       'Terapkan tanggal atau jam bersama hanya pada aktivitas yang dirujuk. '
-      'Gunakan due_date YYYY-MM-DD dan due_time HH:mm untuk tugas dan jadwal jika diketahui. '
-      'Isi judul dan deskripsi singkat dalam bahasa Indonesia. Pertahankan detail '
-      'penting seperti nominal kewajiban dan konteks tugas tanpa menambah fakta. '
+      'Jika pengguna menyebut nama hari (Senin sampai Minggu, mis. "hari Senin") '
+      'untuk tugas atau jadwal, WAJIB ambil tanggal yang akan datang dari peta '
+      'kalender WIB pada prompt — JANGAN memakai tanggal hari ini jika harinya berbeda. '
+      'Gunakan due_date YYYY-MM-DD dan due_time HH:mm untuk tugas dan jadwal jika diketahui; '
+      'biarkan null jika tidak disebut. '
+      'Buat judul ringkas dan natural tanpa mengulang kata perintah (buat/bikin/catat) '
+      'atau tanggal/jam (mis. "Buat tugas hari Senin grafkom" -> judul "Tugas Grafkom"). '
+      'Biarkan description null jika pengguna tidak memberikan detail tambahan; '
+      'JANGAN mengarang deskripsi generik. '
+      'Abaikan pertanyaan/simulasi keuangan, transfer antar rekening sendiri, dan negasi. '
       'Kategori pengeluaran: Makan & Minum, Hiburan, Transport, Belanja, Lainnya. '
       'Kategori pemasukan: Gaji, Kiriman, Freelance, Lainnya. Kategori tugas: '
       'Tugas Kuliah, Pribadi, Laundry, Olahraga, Organisasi, Keuangan, Lainnya. '
@@ -220,7 +229,7 @@ class BrainDumpAiService {
     ),
   );
 
-  Future<List<BrainDumpItem>> parse(String text) async {
+  Future<List<BrainDumpItem>> parse(String text, {String? contextBlock}) async {
     final String input = text.trim();
     if (input.isEmpty) {
       throw const BrainDumpAiException(
@@ -234,14 +243,21 @@ class BrainDumpAiService {
     }
 
     try {
-      final GenerateContentResponse response = await _generateWithRetry(input);
+      final GenerateContentResponse response = await _generateWithRetry(
+        input,
+        contextBlock: contextBlock,
+      );
       return _decodeItems(response.text);
     } on BrainDumpAiException {
       rethrow;
-    } on FormatException catch (error) {
-      throw BrainDumpAiException('Hasil Gemini tidak dapat dibaca: $error');
-    } on FirebaseAIException catch (error) {
-      throw BrainDumpAiException('Gemini gagal memproses brain dump: $error');
+    } on FormatException {
+      throw const BrainDumpAiException(
+        'Hasil pemrosesan AI tidak dapat dibaca. Silakan coba lagi.',
+      );
+    } on FirebaseAIException {
+      throw const BrainDumpAiException(
+        'Layanan AI sedang tidak dapat memproses catatan. Silakan coba lagi.',
+      );
     }
   }
 
@@ -272,23 +288,25 @@ class BrainDumpAiService {
       return _decodeItems(response.text);
     } on BrainDumpAiException {
       rethrow;
-    } on FormatException catch (error) {
-      throw BrainDumpAiException(
-        'Hasil perbaikan AI tidak dapat dibaca: $error',
+    } on FormatException {
+      throw const BrainDumpAiException(
+        'Hasil perbaikan AI tidak dapat dibaca. Silakan coba lagi.',
       );
-    } on FirebaseAIException catch (error) {
-      throw BrainDumpAiException('Gemini gagal memperbaiki item: $error');
+    } on FirebaseAIException {
+      throw const BrainDumpAiException(
+        'Layanan AI sedang tidak dapat memperbaiki item. Silakan coba lagi.',
+      );
     }
   }
 
   List<BrainDumpItem> _decodeItems(String? raw) {
     if (raw == null || raw.trim().isEmpty) {
-      throw const BrainDumpAiException('Gemini tidak mengembalikan hasil.');
+      throw const BrainDumpAiException('AI tidak mengembalikan hasil.');
     }
 
     final dynamic decoded = jsonDecode(raw);
     if (decoded is! Map) {
-      throw const BrainDumpAiException('Format hasil Gemini tidak valid.');
+      throw const BrainDumpAiException('Format hasil AI tidak valid.');
     }
     final dynamic rawItems = decoded['items'];
     if (rawItems is! List) {
@@ -306,34 +324,34 @@ class BrainDumpAiService {
         .toList();
   }
 
-  Future<GenerateContentResponse> _generateWithRetry(String input) async {
+  Future<GenerateContentResponse> _generateWithRetry(
+    String input, {
+    String? contextBlock,
+  }) async {
     FirebaseAIException? lastError;
-    final DateTime now = DateTime.now();
-    final String referenceDate =
-        '${now.year.toString().padLeft(4, '0')}-'
-        '${now.month.toString().padLeft(2, '0')}-'
-        '${now.day.toString().padLeft(2, '0')}';
-    final String referenceTime =
-        '${now.hour.toString().padLeft(2, '0')}:'
-        '${now.minute.toString().padLeft(2, '0')}';
+    final String calendarContext =
+        (contextBlock != null && contextBlock.trim().isNotEmpty)
+        ? contextBlock.trim()
+        : buildWibCalendarContext();
 
     for (int attempt = 1; attempt <= _maxAttempts; attempt++) {
       try {
         return await _model
             .generateContent([
               Content.text(
-                'Tanggal hari ini adalah $referenceDate pukul $referenceTime. '
-                'Tafsirkan "tanggal N bulan ini" sebagai tanggal N pada '
-                'bulan dan tahun tersebut. Tafsirkan "jam 6 pagi" sebagai '
-                '"06:00". Gunakan tanggal dan jam referensi untuk '
-                'menafsirkan waktu relatif. Parse atau perbaiki brain dump berikut dan '
-                'kembalikan JSON sesuai schema:\n$input',
+                '$calendarContext\n\n'
+                'Tafsirkan "tanggal N bulan ini" memakai bulan dan tahun WIB di atas. '
+                'Tafsirkan "jam 6 pagi" sebagai "06:00". '
+                'Untuk nama hari (mis. "hari Senin", "Jumat") pada tugas/jadwal, '
+                'ambil langsung tanggal yang akan datang dari peta kalender WIB di atas. '
+                'Parse atau perbaiki brain dump berikut dan kembalikan JSON sesuai schema:\n'
+                '$input',
               ),
             ])
             .timeout(_requestTimeout);
       } on TimeoutException {
         throw const BrainDumpAiException(
-          'Gemini terlalu lama merespons. Coba lagi atau gunakan mode offline.',
+          'Layanan AI terlalu lama merespons. Coba lagi atau gunakan mode offline.',
         );
       } on FirebaseAIException catch (error) {
         lastError = error;
@@ -344,7 +362,7 @@ class BrainDumpAiService {
       }
     }
 
-    throw lastError ?? const BrainDumpAiException('Gemini gagal merespons.');
+    throw lastError ?? const BrainDumpAiException('Layanan AI gagal merespons.');
   }
 
   bool _isTransient(FirebaseAIException error) {
