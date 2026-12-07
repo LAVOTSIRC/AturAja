@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import '../utils/snackbar_helper.dart';
 import '../data/models.dart';
 import '../providers/app_provider.dart';
 import '../providers/auth_provider.dart';
@@ -51,9 +52,7 @@ class _PrivacySecurityScreenState extends State<PrivacySecurityScreen> {
   }
 
   void _showMessage(String message) {
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(SnackBar(content: Text(message)));
+    showInfoSnackBar(context, message);
   }
 
   Future<void> _ensureLockCredential() async {
@@ -239,10 +238,9 @@ class _PrivacySecurityScreenState extends State<PrivacySecurityScreen> {
     final AppProvider? app = widget.app;
     final AuthProvider? auth = widget.auth;
     if (app == null || auth == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Sesi akun tidak tersedia. Silakan masuk ulang.'),
-        ),
+      showInfoSnackBar(
+        context,
+        'Sesi akun tidak tersedia. Silakan masuk ulang.',
       );
       return;
     }
@@ -264,7 +262,7 @@ class _PrivacySecurityScreenState extends State<PrivacySecurityScreen> {
       }
       if (error.code == 'requires-recent-login') {
         _showMessage(
-          'Data sudah dihapus, tetapi akun Firebase perlu login ulang. '
+          'Data sudah dihapus, tetapi kamu perlu masuk ulang untuk verifikasi keamanan. '
           'Silakan masuk kembali lalu ulangi hapus akun.',
         );
         await auth.signOut();
@@ -272,10 +270,13 @@ class _PrivacySecurityScreenState extends State<PrivacySecurityScreen> {
         _showMessage(error.message);
       }
     } catch (error) {
+      debugPrint('Gagal menghapus akun: $error');
       if (!mounted) {
         return;
       }
-      _showMessage('Gagal menghapus akun: $error');
+      _showMessage(
+        'Gagal menghapus akun. Periksa koneksi internet lalu coba lagi.',
+      );
     } finally {
       if (mounted) {
         setState(() => isDeleting = false);

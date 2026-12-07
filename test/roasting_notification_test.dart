@@ -1515,7 +1515,10 @@ void main() {
         expect(generator.budgetCalls, 0);
         expect(generator.deadlineCalls, 0);
         expect(generator.dailyCalls, 0);
-        expect(notifications.budgetTitles, <String>['Budget alert 80%', 'Limit anggaran tercapai']);
+        expect(notifications.budgetTitles, <String>[
+          'Budget alert 80%',
+          'Limit anggaran tercapai',
+        ]);
         expect(notifications.taskSchedules, isEmpty);
         expect(notifications.dailySchedules, isEmpty);
       },
@@ -1664,14 +1667,17 @@ void main() {
       },
     );
 
-    test('resolveGreetingName uses preferred first name or skips short initials', () {
-      expect(resolveGreetingName('M Zidan Ruriano A.G'), 'Zidan');
-      expect(resolveGreetingName('Budi Santoso'), 'Budi');
-      expect(resolveGreetingName('Sarah'), 'Sarah');
-      expect(resolveGreetingName(''), 'Dek');
-      expect(resolveGreetingName('   '), 'Dek');
-      expect(resolveGreetingName(null), 'Dek');
-    });
+    test(
+      'resolveGreetingName uses preferred first name or skips short initials',
+      () {
+        expect(resolveGreetingName('M Zidan Ruriano A.G'), 'Zidan');
+        expect(resolveGreetingName('Budi Santoso'), 'Budi');
+        expect(resolveGreetingName('Sarah'), 'Sarah');
+        expect(resolveGreetingName(''), 'Dek');
+        expect(resolveGreetingName('   '), 'Dek');
+        expect(resolveGreetingName(null), 'Dek');
+      },
+    );
 
     test('fallback roasts personalize greeting when userName is provided', () {
       final String budget = fallbackBudgetRoast(

@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../utils/snackbar_helper.dart';
 import '../providers/app_provider.dart';
 import '../theme/app_colors.dart';
 import '../theme/app_spacing.dart';
@@ -20,12 +21,9 @@ class _CloudBackupScreenState extends State<CloudBackupScreen> {
   Future<void> _syncNow() async {
     final AppProvider app = widget.app;
     if (!app.canUseCloud) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text(
-            'Masuk ke akun terlebih dahulu untuk mencadangkan data.',
-          ),
-        ),
+      showInfoSnackBar(
+        context,
+        'Masuk ke akun terlebih dahulu untuk mencadangkan data.',
       );
       return;
     }
@@ -34,15 +32,15 @@ class _CloudBackupScreenState extends State<CloudBackupScreen> {
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('Cadangan cloud berhasil disinkronkan.')),
-      );
+      showInfoSnackBar(context, 'Cadangan cloud berhasil disinkronkan.');
     } catch (error) {
+      debugPrint('Gagal menyinkronkan cloud: $error');
       if (!mounted) {
         return;
       }
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Gagal menyinkronkan cloud: $error')),
+      showInfoSnackBar(
+        context,
+        'Gagal menyinkronkan cadangan cloud. Periksa koneksi internet lalu coba lagi.',
       );
     }
   }
@@ -114,7 +112,7 @@ class _CloudBackupScreenState extends State<CloudBackupScreen> {
                                   style: AppTypography.label(c.text),
                                 ),
                                 if (app.hasPendingCloudWrites &&
-                                    !app.isCloudSyncing) ...[  
+                                    !app.isCloudSyncing) ...[
                                   const SizedBox(height: AppSpacing.xxs),
                                   Row(
                                     children: [
@@ -180,7 +178,7 @@ class _CloudBackupScreenState extends State<CloudBackupScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(
-                              'Unggah seluruh data lokal ke Firestore. Data cloud yang sudah ada tidak dihapus.',
+                              'Unggah seluruh data lokal ke cadangan cloud. Data yang sudah tersimpan tidak akan dihapus.',
                               style: AppTypography.meta(c.textMuted),
                             ),
                             const SizedBox(height: AppSpacing.md),
