@@ -572,7 +572,12 @@ class ReceiptOcrService {
         fallbackReason: reason ?? r.fallbackReason,
       );
 
+  static const bool _kEnableAppCheck = bool.fromEnvironment('ENABLE_APP_CHECK');
+
   static Future<void> _tryRefreshAppCheckToken() async {
+    if (!_kEnableAppCheck) {
+      return;
+    }
     try {
       // Gunakan token cache (false), JANGAN forceRefresh (true) agar perangkat
       // tidak terkena rate-limit "Too many attempts" dari layanan verifikasi.

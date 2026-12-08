@@ -24,21 +24,29 @@ import 'theme/app_typography.dart';
 import 'theme/theme_scope.dart';
 import 'widgets/app_lock_gate.dart';
 
+/// Aktifkan App Check (`--dart-define=ENABLE_APP_CHECK=true`) hanya saat build
+/// didistribusikan melalui Google Play Store / App Store. Untuk distribusi APK
+/// langsung (mis. GitHub Releases), Play Integrity menolak APK non-Play Store
+/// di sisi klien sehingga memutus panggilan AI meskipun App Check Unenforced.
+const bool _kEnableAppCheck = bool.fromEnvironment('ENABLE_APP_CHECK');
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await Firebase.initializeApp();
-  try {
-    await FirebaseAppCheck.instance.activate(
-      providerAndroid: kDebugMode
-          ? const AndroidDebugProvider()
-          : const AndroidPlayIntegrityProvider(),
-      providerApple: kDebugMode
-          ? const AppleDebugProvider()
-          : const AppleAppAttestProvider(),
-    );
-  } catch (error) {
-    if (kDebugMode) {
-      debugPrint('App Check gagal diaktifkan: $error');
+  if (_kEnableAppCheck) {
+    try {
+      await FirebaseAppCheck.instance.activate(
+        providerAndroid: kDebugMode
+            ? const AndroidDebugProvider()
+            : const AndroidPlayIntegrityProvider(),
+        providerApple: kDebugMode
+            ? const AppleDebugProvider()
+            : const AppleAppAttestProvider(),
+      );
+    } catch (error) {
+      if (kDebugMode) {
+        debugPrint('App Check gagal diaktifkan: $error');
+      }
     }
   }
   final AuthProvider auth = AuthProvider(service: FirebaseAuthService());
