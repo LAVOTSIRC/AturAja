@@ -1670,6 +1670,14 @@ void main() {
       ],
     );
 
+    await tester.tap(find.text('Per kategori'));
+    await tester.pumpAndSettle();
+
+    await tester.scrollUntilVisible(
+      find.text('Belanja'),
+      200,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(find.text('Belanja'), findsWidgets);
     expect(find.text('100% dari total pengeluaran'), findsOneWidget);
   });
@@ -1703,6 +1711,10 @@ void main() {
       expect(find.text('Saldo saat ini'), findsOneWidget);
       expect(find.text('-Rp100.000'), findsOneWidget);
       expect(find.text('Anggaran Bulan Ini'), findsNothing);
+
+      await tester.tap(find.text('Per kategori'));
+      await tester.pumpAndSettle();
+
       expect(find.text('50% dari total pengeluaran'), findsNWidgets(2));
     },
   );

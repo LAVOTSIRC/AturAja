@@ -237,6 +237,14 @@ void main() {
       );
 
       final Finder scrollable = find.byType(Scrollable).first;
+      expect(find.text('Pengeluaran per kategori'), findsNothing);
+      await tester.tap(find.text('Per kategori'));
+      await tester.pumpAndSettle();
+      expect(find.text('Pengeluaran per kategori'), findsOneWidget);
+      Navigator.of(tester.element(find.text('Pengeluaran per kategori'))).pop();
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Filter transaksi'));
+      await tester.pumpAndSettle();
       final Finder categoryDropdown = find.text('Kategori · Semua');
       await tester.scrollUntilVisible(
         categoryDropdown,

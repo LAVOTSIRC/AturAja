@@ -213,13 +213,20 @@ class _HomeScreenState extends State<HomeScreen> {
     ),
   ];
 
-  void _showTransactionDetail(TransactionItem t) {
-    showModalBottomSheet(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.transparent,
-      builder: (_) => _TransactionDetailSheet(transaction: t),
-    );
+  List<TaskItem> _upcomingDeadlineTasks(List<TaskItem> allTasks) {
+    final List<TaskItem> pending = allTasks
+        .where((TaskItem task) => !task.done)
+        .toList();
+    pending.sort((TaskItem a, TaskItem b) {
+      if (a.dueDate != null && b.dueDate != null) {
+        return a.dueDate!.compareTo(b.dueDate!);
+      }
+      if (a.dueDate != null) return -1;
+      if (b.dueDate != null) return 1;
+      if (a.urgent != b.urgent) return a.urgent ? -1 : 1;
+      return a.title.compareTo(b.title);
+    });
+    return pending;
   }
 
   @override
@@ -228,6 +235,10 @@ class _HomeScreenState extends State<HomeScreen> {
     final AppColors c = ThemeScope.of(context).colors;
     final int spent = app.monthlyExpense;
     final int balance = app.balance;
+    final List<TaskItem> allPendingTasks = _upcomingDeadlineTasks(app.tasks);
+    final List<TaskItem> nearDeadlineTasks = allPendingTasks.take(3).toList();
+    final int hiddenTaskCount =
+        allPendingTasks.length - nearDeadlineTasks.length;
     final List<TransactionItem> recent = app.recentTransactions
         .take(3)
         .toList();
@@ -442,7 +453,130 @@ class _HomeScreenState extends State<HomeScreen> {
                           mainAxisAlignment: MainAxisAlignment.spaceBetween,
                           children: [
                             const Expanded(
-                              child: SectionLabel('Transaksi Hari Ini'),
+                              child: SectionLabel('Tugas Dekat Deadline'),
+                            ),
+                            SizedBox(
+                              height: AppSpacing.target,
+                              child: TextButton(
+                                onPressed:
+                                    widget.onViewTasks ??
+                                    () => _showMessage(
+                                      'Daftar tugas tersedia di tab Tugas.',
+                                    ),
+                                style: TextButton.styleFrom(
+                                  minimumSize: const Size(
+                                    AppSpacing.target,
+                                    AppSpacing.target,
+                                  ),
+                                  padding: const EdgeInsets.symmetric(
+                                    horizontal: AppSpacing.xs,
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Text(
+                                      'Lihat semua',
+                                      style: AppTypography.caption(
+                                        c.blue,
+                                      ).copyWith(fontWeight: FontWeight.w600),
+                                    ),
+                                    const SizedBox(width: AppSpacing.xxs),
+                                    Icon(
+                                      Icons.chevron_right,
+                                      size: AppSpacing.iconSmall,
+                                      color: c.blue,
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ],
+                        ),
+                        if (nearDeadlineTasks.isEmpty)
+                          const AppEmptyState(
+                            icon: Icons.task_alt_outlined,
+                            title: 'Belum ada tugas aktif',
+                            message:
+                                'Semua tugasmu selesai atau belum ada tenggat terdekat.',
+                          )
+                        else
+                          Column(
+                            children: [
+                              ...nearDeadlineTasks.map(
+                                (TaskItem task) => Padding(
+                                  padding: const EdgeInsets.only(
+                                    bottom: AppSpacing.xs,
+                                  ),
+                                  child: _HomeTaskRow(task: task),
+                                ),
+                              ),
+                              if (hiddenTaskCount > 0)
+                                Padding(
+                                  padding: const EdgeInsets.only(
+                                    top: AppSpacing.xxs,
+                                  ),
+                                  child: PressableScale(
+                                    onTap: widget.onViewTasks,
+                                    semanticLabel:
+                                        'Lihat $hiddenTaskCount tugas lainnya di Tugas',
+                                    tooltip: 'Lihat semua tugas',
+                                    child: AppCard(
+                                      padding: const EdgeInsets.symmetric(
+                                        horizontal: AppSpacing.md,
+                                        vertical: AppSpacing.sm,
+                                      ),
+                                      background: c.surface,
+                                      borderColor: c.border.withValues(
+                                        alpha: 0.55,
+                                      ),
+                                      child: Row(
+                                        mainAxisAlignment:
+                                            MainAxisAlignment.center,
+                                        children: [
+                                          Flexible(
+                                            child: Text(
+                                              '+$hiddenTaskCount tugas lainnya · Lihat semua',
+                                              overflow: TextOverflow.ellipsis,
+                                              maxLines: 1,
+                                              style: AppTypography.caption(
+                                                c.blue,
+                                              ).copyWith(
+                                                fontWeight: FontWeight.w600,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: AppSpacing.xxs),
+                                          Icon(
+                                            Icons.arrow_forward_rounded,
+                                            size: AppSpacing.iconSmall,
+                                            color: c.blue,
+                                          ),
+                                        ],
+                                      ),
+                                    ),
+                                  ),
+                                ),
+                            ],
+                          ),
+                      ],
+                    ),
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      AppSpacing.md,
+                      AppSpacing.md,
+                      AppSpacing.md,
+                      0,
+                    ),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                          children: [
+                            const Expanded(
+                              child: SectionLabel('Transaksi Terbaru'),
                             ),
                             SizedBox(
                               height: AppSpacing.target,
@@ -486,7 +620,8 @@ class _HomeScreenState extends State<HomeScreen> {
                           const AppEmptyState(
                             icon: Icons.receipt_long_outlined,
                             title: 'Belum ada transaksi',
-                            message: 'Catat pengeluaran atau pemasukan pertamamu hari ini.',
+                            message:
+                                'Catat pengeluaran atau pemasukan pertamamu hari ini.',
                           )
                         else
                           Column(
@@ -496,13 +631,7 @@ class _HomeScreenState extends State<HomeScreen> {
                                   padding: const EdgeInsets.only(
                                     bottom: AppSpacing.xs,
                                   ),
-                                  child: PressableScale(
-                                    onTap: () => _showTransactionDetail(t),
-                                    semanticLabel:
-                                        'Detail transaksi ${t.label}',
-                                    tooltip: 'Lihat detail',
-                                    child: _TransactionRow(t: t),
-                                  ),
+                                  child: _TransactionRow(t: t),
                                 ),
                               ),
                               if (hiddenRecentCount > 0)
@@ -635,6 +764,96 @@ class _QuickActionData {
   }) : _emphasized = isEmphasized;
 }
 
+class _HomeTaskRow extends StatelessWidget {
+  final TaskItem task;
+
+  const _HomeTaskRow({required this.task});
+
+  @override
+  Widget build(BuildContext context) {
+    final AppColors c = ThemeScope.of(context).colors;
+    final bool isUrgent =
+        task.urgent ||
+        (task.dueDate != null &&
+            task.dueDate!.isBefore(
+              DateTime.now().add(const Duration(hours: 24)),
+            ));
+    final Color accent = isUrgent ? c.expense : c.blue;
+    final Color accentDim = isUrgent ? c.expenseDim : c.surfaceHigh;
+
+    return AppCard(
+      padding: const EdgeInsets.all(AppSpacing.sm),
+      child: Row(
+        children: [
+          Container(
+            width: AppSpacing.iconBox,
+            height: AppSpacing.iconBox,
+            decoration: BoxDecoration(
+              color: accentDim,
+              borderRadius: BorderRadius.circular(AppSpacing.sm),
+            ),
+            alignment: Alignment.center,
+            child: Icon(
+              isUrgent
+                  ? Icons.schedule_rounded
+                  : Icons.event_note_outlined,
+              size: AppSpacing.iconSmall,
+              color: accent,
+            ),
+          ),
+          const SizedBox(width: AppSpacing.sm),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  task.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: AppTypography.label(c.text),
+                ),
+                const SizedBox(height: AppSpacing.xxs),
+                Wrap(
+                  spacing: AppSpacing.xs,
+                  runSpacing: AppSpacing.xxs,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      task.sub,
+                      style: AppTypography.caption(c.textMuted),
+                    ),
+                    if (task.isOverdue)
+                      Pill(
+                        text: 'terlambat',
+                        color: c.expense,
+                        background: c.expenseDim,
+                      )
+                    else if (isUrgent)
+                      Pill(
+                        text: 'mendesak',
+                        color: c.expense,
+                        background: c.expenseDim,
+                      ),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: AppSpacing.xs),
+          Text(
+            task.deadlineLabel,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: AppTypography.caption(
+              isUrgent ? c.expense : c.textSub,
+            ).copyWith(fontWeight: FontWeight.w600),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
 class _TransactionRow extends StatelessWidget {
   final TransactionItem t;
 
@@ -704,253 +923,9 @@ class _TransactionRow extends StatelessWidget {
                 style: AppTypography.label(isExpense ? c.expense : c.success)
                     .copyWith(fontWeight: FontWeight.w600),
               ),
-              const SizedBox(width: AppSpacing.xxs),
-              Icon(
-                Icons.chevron_right,
-                size: AppSpacing.sm,
-                color: c.textMuted,
-              ),
             ],
           ),
         ],
-      ),
-    );
-  }
-}
-
-// ── Transaction detail bottom sheet ────────────────────────────────────────
-
-class _TransactionDetailSheet extends StatelessWidget {
-  final TransactionItem transaction;
-
-  const _TransactionDetailSheet({required this.transaction});
-
-  @override
-  Widget build(BuildContext context) {
-    final AppColors c = ThemeScope.of(context).colors;
-    final bool isExpense = transaction.amount < 0;
-
-    return Container(
-      decoration: BoxDecoration(
-        color: c.surface,
-        borderRadius: const BorderRadius.vertical(
-          top: Radius.circular(AppSpacing.lg),
-        ),
-        border: Border.all(color: c.border),
-      ),
-      padding: EdgeInsets.only(
-        bottom: MediaQuery.of(context).viewInsets.bottom + AppSpacing.xxl,
-      ),
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.fromLTRB(
-          AppSpacing.md,
-          AppSpacing.lg,
-          AppSpacing.md,
-          0,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            // Handle
-            Center(
-              child: Container(
-                width: AppSpacing.sheetHandleWidth,
-                height: AppSpacing.sheetHandleHeight,
-                margin: const EdgeInsets.only(bottom: AppSpacing.md),
-                decoration: BoxDecoration(
-                  color: c.surfaceHigh,
-                  borderRadius: BorderRadius.circular(AppSpacing.huge),
-                ),
-              ),
-            ),
-            // Header
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: AppSpacing.iconBox,
-                  height: AppSpacing.iconBox,
-                  decoration: BoxDecoration(
-                    color: isExpense ? c.expenseDim : c.successDim,
-                    borderRadius: BorderRadius.circular(AppSpacing.sm),
-                  ),
-                  alignment: Alignment.center,
-                  child: Icon(
-                    transactionIcon(transaction),
-                    size: AppSpacing.iconSmall,
-                    color: isExpense ? c.expense : c.success,
-                  ),
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        transaction.label,
-                        style: AppTypography.title(c.text),
-                      ),
-                      const SizedBox(height: AppSpacing.xxs),
-                      Text(
-                        '${transaction.date} · ${transaction.time}',
-                        style: AppTypography.meta(c.textMuted),
-                      ),
-                    ],
-                  ),
-                ),
-                Text(
-                  '${isExpense ? '-' : '+'}${formatRupiah(transaction.amount)}',
-                  style: AppTypography.display(
-                    isExpense ? c.expense : c.success,
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: AppSpacing.md),
-            // Category + consumtive badge
-            Row(
-              children: [
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: AppSpacing.sm,
-                    vertical: AppSpacing.xxs,
-                  ),
-                  decoration: BoxDecoration(
-                    color: c.surfaceHigh,
-                    borderRadius: BorderRadius.circular(AppSpacing.huge),
-                    border: Border.all(color: c.border),
-                  ),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Icon(
-                        Icons.label_outline,
-                        size: AppSpacing.sm,
-                        color: c.textSub,
-                      ),
-                      const SizedBox(width: AppSpacing.xxs),
-                      Text(
-                        transaction.cat,
-                        style: AppTypography.meta(c.textSub),
-                      ),
-                    ],
-                  ),
-                ),
-                if (transaction.consumtive) ...[
-                  const SizedBox(width: AppSpacing.xs),
-                  Container(
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: AppSpacing.sm,
-                      vertical: AppSpacing.xxs,
-                    ),
-                    decoration: BoxDecoration(
-                      color: c.warningDim,
-                      borderRadius: BorderRadius.circular(AppSpacing.huge),
-                      border: Border.all(color: c.warning),
-                    ),
-                    child: Text(
-                      'konsumtif',
-                      style: AppTypography.micro(c.warning),
-                    ),
-                  ),
-                ],
-              ],
-            ),
-            const SizedBox(height: AppSpacing.md),
-            // Receipt section
-            Text('Foto Struk', style: AppTypography.overline(c.textMuted)),
-            const SizedBox(height: AppSpacing.xs),
-            Container(
-              width: double.infinity,
-              height: 140,
-              decoration: BoxDecoration(
-                color: c.surfaceHigh,
-                borderRadius: BorderRadius.circular(AppSpacing.md),
-                border: Border.all(color: c.border),
-              ),
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  Icon(
-                    Icons.receipt_long_outlined,
-                    size: AppSpacing.iconLarge,
-                    color: c.textMuted,
-                  ),
-                  const SizedBox(height: AppSpacing.xs),
-                  Text(
-                    'Tidak ada foto struk',
-                    style: AppTypography.caption(c.textMuted),
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: AppSpacing.lg),
-            // Edit / Delete
-            Row(
-              children: [
-                Expanded(
-                  child: PressableScale(
-                    onTap: () {
-                      Navigator.of(context).pop();
-                      showInfoSnackBar(
-                        context,
-                        'Fitur edit tersedia di tab Keuangan.',
-                      );
-                    },
-                    semanticLabel: 'Edit transaksi',
-                    tooltip: 'Edit',
-                    child: Container(
-                      constraints: const BoxConstraints(
-                        minHeight: AppSpacing.target,
-                      ),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: c.blue,
-                        borderRadius: BorderRadius.circular(AppSpacing.sm),
-                      ),
-                      child: Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(
-                            Icons.edit_outlined,
-                            size: AppSpacing.iconSmall,
-                            color: c.onAccent,
-                          ),
-                          const SizedBox(width: AppSpacing.xs),
-                          Text('Edit', style: AppTypography.button(c.onAccent)),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(width: AppSpacing.sm),
-                Expanded(
-                  child: PressableScale(
-                    onTap: () => Navigator.of(context).pop(),
-                    semanticLabel: 'Tutup',
-                    tooltip: 'Tutup',
-                    child: Container(
-                      constraints: const BoxConstraints(
-                        minHeight: AppSpacing.target,
-                      ),
-                      alignment: Alignment.center,
-                      decoration: BoxDecoration(
-                        color: c.surfaceHigh,
-                        borderRadius: BorderRadius.circular(AppSpacing.sm),
-                        border: Border.all(color: c.border),
-                      ),
-                      child: Text(
-                        'Tutup',
-                        style: AppTypography.button(c.textSub),
-                      ),
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ],
-        ),
       ),
     );
   }

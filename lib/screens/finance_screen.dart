@@ -1,5 +1,3 @@
-import 'dart:io';
-
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
@@ -111,6 +109,7 @@ class _FinanceScreenState extends State<FinanceScreen> {
   String _searchQuery = '';
   _FinanceTypeFilter _typeFilter = _FinanceTypeFilter.all;
   String _categoryFilter = 'Semua';
+  bool _showFilters = false;
   int _visibleCount = _pageSize;
 
   @override
@@ -765,60 +764,6 @@ class _FinanceScreenState extends State<FinanceScreen> {
                     ),
                   ),
 
-                  // ── Category breakdown ────────────────────────────────────
-                  Padding(
-                    padding: const EdgeInsets.fromLTRB(
-                      AppSpacing.md,
-                      0,
-                      AppSpacing.md,
-                      AppSpacing.md,
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const SectionLabel('Breakdown Kategori'),
-                        Column(
-                          children: cats
-                              .map(
-                                (_CategorySlice slice) => Padding(
-                                  padding: const EdgeInsets.only(
-                                    bottom: AppSpacing.xs,
-                                  ),
-                                  child: PressableScale(
-                                    onTap: () {
-                                      Navigator.of(context).push(
-                                        MaterialPageRoute(
-                                          builder: (_) => CategoryDetailScreen(
-                                            categoryLabel: slice.label,
-                                            categoryColor: slice.color,
-                                            transactions:
-                                                _transactionsForCategory(
-                                                  transactions,
-                                                  slice.catKey,
-                                                ),
-                                            onTransactionUpdated:
-                                                app.updateTransaction,
-                                            onTransactionDeleted:
-                                                app.deleteTransaction,
-                                            onTransactionRestored:
-                                                app.restoreTransaction,
-                                          ),
-                                        ),
-                                      );
-                                    },
-                                    semanticLabel:
-                                        'Lihat detail kategori ${slice.label}',
-                                    tooltip: 'Lihat detail ${slice.label}',
-                                    child: _categoryCard(c, slice),
-                                  ),
-                                ),
-                              )
-                              .toList(),
-                        ),
-                      ],
-                    ),
-                  ),
-
                   // ── Transaction history header, search, & filters ─────────
                   Padding(
                     padding: const EdgeInsets.fromLTRB(
@@ -835,24 +780,51 @@ class _FinanceScreenState extends State<FinanceScreen> {
                             const Expanded(
                               child: SectionLabel('Riwayat Transaksi'),
                             ),
-                            Text(
-                              '${filteredTransactions.length} transaksi',
-                              style: AppTypography.micro(c.textMuted),
+                            TextButton.icon(
+                              onPressed: () =>
+                                  _showCategoryBreakdown(c, cats, app),
+                              icon: const Icon(
+                                Icons.pie_chart_outline,
+                                size: 18,
+                              ),
+                              label: const Text('Per kategori'),
                             ),
                           ],
                         ),
-                        AppSearchField(
-                          controller: _searchController,
-                          query: _searchQuery,
-                          hintText: 'Cari pemasukan atau pengeluaran...',
-                          onChanged: (String value) => setState(() {
-                            _searchQuery = value;
-                            _visibleCount = _pageSize;
-                          }),
-                          onClear: _clearSearch,
+                        Row(
+                          children: [
+                            Expanded(
+                              child: AppSearchField(
+                                controller: _searchController,
+                                query: _searchQuery,
+                                hintText: 'Cari pemasukan atau pengeluaran...',
+                                onChanged: (String value) => setState(() {
+                                  _searchQuery = value;
+                                  _visibleCount = _pageSize;
+                                }),
+                                onClear: _clearSearch,
+                              ),
+                            ),
+                            IconButton(
+                              tooltip: 'Filter transaksi',
+                              isSelected: _showFilters,
+                              icon: Badge(
+                                isLabelVisible:
+                                    _categoryFilter != 'Semua' ||
+                                    _typeFilter != _FinanceTypeFilter.all,
+                                child: const Icon(Icons.tune_rounded),
+                              ),
+                              onPressed: () =>
+                                  setState(() => _showFilters = !_showFilters),
+                            ),
+                          ],
                         ),
                         const SizedBox(height: AppSpacing.xs),
-                        _buildFilterBar(c, transactions),
+                        if (_showFilters) _buildFilterBar(c, transactions),
+                        Text(
+                          '${filteredTransactions.length} transaksi',
+                          style: AppTypography.micro(c.textMuted),
+                        ),
                       ],
                     ),
                   ),
@@ -890,8 +862,7 @@ class _FinanceScreenState extends State<FinanceScreen> {
                   totalCount: filteredTransactions.length,
                   pageSize: _pageSize,
                   unitLabel: 'transaksi',
-                  onShowMore: () =>
-                      setState(() => _visibleCount += _pageSize),
+                  onShowMore: () => setState(() => _visibleCount += _pageSize),
                   onCollapse: () => setState(() => _visibleCount = _pageSize),
                 ),
               ),
@@ -906,9 +877,65 @@ class _FinanceScreenState extends State<FinanceScreen> {
     );
   }
 
+  Future<void> _showCategoryBreakdown(
+    AppColors c,
+    List<_CategorySlice> cats,
+    AppProvider app,
+  ) async {
+    final slice = await showModalBottomSheet<_CategorySlice>(
+      context: context,
+      showDragHandle: true,
+      useSafeArea: true,
+      backgroundColor: c.surface,
+      builder: (sheetContext) => ListView(
+        shrinkWrap: true,
+        padding: const EdgeInsets.fromLTRB(
+          AppSpacing.md,
+          0,
+          AppSpacing.md,
+          AppSpacing.lg,
+        ),
+        children: [
+          Text('Pengeluaran per kategori', style: AppTypography.title(c.text)),
+          const SizedBox(height: AppSpacing.sm),
+          for (final slice in cats)
+            Padding(
+              padding: const EdgeInsets.only(bottom: AppSpacing.xs),
+              child: PressableScale(
+                onTap: () => Navigator.pop(sheetContext, slice),
+                semanticLabel: 'Lihat detail kategori ${slice.label}',
+                tooltip: 'Lihat detail ${slice.label}',
+                child: _categoryCard(c, slice),
+              ),
+            ),
+        ],
+      ),
+    );
+    if (!mounted || slice == null) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => CategoryDetailScreen(
+          categoryLabel: slice.label,
+          categoryColor: slice.color,
+          transactions: _transactionsForCategory(
+            app.transactions,
+            slice.catKey,
+          ),
+          onTransactionUpdated: app.updateTransaction,
+          onTransactionDeleted: app.deleteTransaction,
+          onTransactionRestored: app.restoreTransaction,
+        ),
+      ),
+    );
+  }
+
   Widget _buildFilterBar(AppColors c, List<TransactionItem> all) {
-    final int incomeCount = all.where((TransactionItem t) => t.amount > 0).length;
-    final int expenseCount = all.where((TransactionItem t) => t.amount < 0).length;
+    final int incomeCount = all
+        .where((TransactionItem t) => t.amount > 0)
+        .length;
+    final int expenseCount = all
+        .where((TransactionItem t) => t.amount < 0)
+        .length;
 
     return AppCard(
       padding: const EdgeInsets.all(AppSpacing.xs),
@@ -1024,10 +1051,7 @@ class _FinanceScreenState extends State<FinanceScreen> {
                         value: 'income',
                         child: Text('Pemasukan'),
                       ),
-                      DropdownMenuItem(
-                        value: 'other',
-                        child: Text('Lainnya'),
-                      ),
+                      DropdownMenuItem(value: 'other', child: Text('Lainnya')),
                     ],
                   ),
                 ),
@@ -1106,9 +1130,8 @@ class _FinanceScreenState extends State<FinanceScreen> {
                 label,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
-                style: AppTypography.label(
-                  c.onAccent,
-                ).copyWith(fontWeight: FontWeight.w700),
+                style: AppTypography.label(c.onAccent)
+                    .copyWith(fontWeight: FontWeight.w700),
               ),
             ),
           ],
@@ -1599,88 +1622,6 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
                 );
               }).toList(),
             ),
-            const SizedBox(height: AppSpacing.md),
-
-            // ── Receipt section ──────────────────────────────────────
-            Text('Foto Struk', style: AppTypography.overline(c.textMuted)),
-            const SizedBox(height: AppSpacing.xs),
-            if (widget.transaction.receiptImagePath != null &&
-                File(widget.transaction.receiptImagePath!).existsSync())
-              GestureDetector(
-                onTap: () => _showFullscreenPhoto(
-                  context,
-                  widget.transaction.receiptImagePath!,
-                ),
-                child: ClipRRect(
-                  borderRadius: BorderRadius.circular(AppSpacing.md),
-                  child: Stack(
-                    children: [
-                      Image.file(
-                        File(widget.transaction.receiptImagePath!),
-                        width: double.infinity,
-                        height: 150,
-                        fit: BoxFit.cover,
-                      ),
-                      Positioned(
-                        right: AppSpacing.xs,
-                        bottom: AppSpacing.xs,
-                        child: Container(
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: AppSpacing.xs,
-                            vertical: 4,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.black.withValues(alpha: 0.6),
-                            borderRadius: BorderRadius.circular(AppSpacing.xs),
-                          ),
-                          child: Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const Icon(
-                                Icons.zoom_in_rounded,
-                                size: 14,
-                                color: Colors.white,
-                              ),
-                              const SizedBox(width: 4),
-                              Text(
-                                'Perbesar',
-                                style: AppTypography.micro(Colors.white),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-              )
-            else
-              Container(
-                width: double.infinity,
-                height: 120,
-                decoration: BoxDecoration(
-                  color: c.surfaceHigh,
-                  borderRadius: BorderRadius.circular(AppSpacing.md),
-                  border: Border.all(color: c.border),
-                ),
-                child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(
-                      Icons.receipt_long_outlined,
-                      size: AppSpacing.iconLarge,
-                      color: c.textMuted,
-                    ),
-                    const SizedBox(height: AppSpacing.xxs),
-                    Text(
-                      widget.transaction.receiptImagePath != null
-                          ? 'Foto struk tidak ditemukan di perangkat'
-                          : 'Tidak ada foto struk',
-                      style: AppTypography.caption(c.textMuted),
-                    ),
-                  ],
-                ),
-              ),
             const SizedBox(height: AppSpacing.lg),
 
             // ── Action buttons ───────────────────────────────────────
@@ -1750,37 +1691,6 @@ class _TransactionDetailSheetState extends State<_TransactionDetailSheet> {
                   ),
                 ),
               ],
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  void _showFullscreenPhoto(BuildContext context, String imagePath) {
-    showDialog<void>(
-      context: context,
-      builder: (BuildContext ctx) => Dialog(
-        backgroundColor: Colors.black,
-        insetPadding: const EdgeInsets.all(AppSpacing.md),
-        child: Stack(
-          children: [
-            InteractiveViewer(
-              minScale: 0.8,
-              maxScale: 4.0,
-              child: Center(
-                child: Image.file(File(imagePath), fit: BoxFit.contain),
-              ),
-            ),
-            Positioned(
-              top: AppSpacing.xs,
-              right: AppSpacing.xs,
-              child: IconButton(
-                onPressed: () => Navigator.of(ctx).pop(),
-                icon: const Icon(Icons.close_rounded, color: Colors.white),
-                style: IconButton.styleFrom(backgroundColor: Colors.black54),
-                tooltip: 'Tutup',
-              ),
             ),
           ],
         ),

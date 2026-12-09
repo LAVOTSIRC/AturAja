@@ -112,6 +112,8 @@ void main() {
       await tester.pumpAndSettle();
       expect(find.text('3 transaksi'), findsOneWidget);
 
+      await tester.tap(find.byTooltip('Filter transaksi'));
+      await tester.pumpAndSettle();
       await tester.tap(find.text('Tipe · Semua (3)'));
       await tester.pumpAndSettle();
       await tester.tap(find.text('Pemasukan (1)').last);
