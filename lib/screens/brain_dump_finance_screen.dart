@@ -258,6 +258,22 @@ String sanitizeBrainDumpText(String raw) {
 }
 
 int? parseBrainDumpAmount(String raw) {
+  final String lowerRaw = raw.toLowerCase();
+  const Map<String, int> slangAmounts = <String, int>{
+    'setengah juta': 500000,
+    'sejuta': 1000000,
+    'seratus ribu': 100000,
+    'goceng': 5000,
+    'ceban': 10000,
+    'goban': 50000,
+    'gocap': 50000,
+  };
+  for (final MapEntry<String, int> entry in slangAmounts.entries) {
+    if (RegExp('\\b${RegExp.escape(entry.key)}\\b').hasMatch(lowerRaw)) {
+      return entry.value;
+    }
+  }
+
   // Hapus pola jam seperti "jam 08:00", "pukul 19.30", "15:00" dan tanggal
   // seperti "2026-11-20" atau "12/11/2026" agar tidak salah terbaca sebagai nominal.
   final String cleaned = raw
@@ -362,7 +378,8 @@ String detectTaskCategory(String text) {
       lower.contains('kuliah') ||
       lower.contains('skripsi') ||
       lower.contains('makalah') ||
-      lower.contains('ujian')) {
+      lower.contains('ujian') ||
+      RegExp(r'\b(?:uas|uts|matkul|dosen|presentasi)\b').hasMatch(lower)) {
     return 'Tugas Kuliah';
   }
   if (lower.contains('laundry') || lower.contains('cuci')) {
@@ -452,9 +469,11 @@ class _BrainDumpFinanceScreenState extends State<BrainDumpFinanceScreen> {
             ? detectIncomeCategory(source)
             : detectExpenseCategory(source);
       }
-      final String finalTitle = sanitizedTitle.isEmpty
-          ? (isIncome ? 'Pemasukan $category' : 'Pengeluaran $category')
-          : '${sanitizedTitle[0].toUpperCase()}${sanitizedTitle.substring(1)}';
+      final String finalTitle = BrainDumpValidator.cleanTitle(
+        sanitizedTitle.isEmpty ? item.title : sanitizedTitle,
+        isTask: false,
+        fallbackCategory: isIncome ? 'Pemasukan $category' : 'Pengeluaran $category',
+      );
       return item.copyWith(
         title: finalTitle,
         amount: amount,
@@ -628,13 +647,13 @@ class _BrainDumpFinanceScreenState extends State<BrainDumpFinanceScreen> {
 
   /// Membaca klausa transaksi dan tugas ketika Gemini tidak tersedia.
   List<BrainDumpItem> _localItems(String text) {
-    final List<String> segments = text
+    final List<String> rawSegments = text
         .split(
           RegExp(
             r'[;\n]+|(?<!\d)[.!?]\s+|,\s+|:\s*(?=[^\d\s])|'
-            r'\b(?:terus|kemudian|selanjutnya|habis itu|setelah itu|sekalian)\s+|'
-            r'\blalu\s+(?=(?:beli|bayar|revisi|kirim|ambil|kerjakan|besok|lusa|rapat|tugas)\b)|'
-            r'\b(?:dan|serta|sama)\s+(?=(?:revisi|kirim|belajar|hubungi|beli|bayar|jajan|makan|minum|belanja|transfer|dapat|gaji|kumpul|kumpulkan|kerjakan|tugas|quiz|kuis|rapat|meeting|jogging|ambil|besok|lusa|hari ini|malam ini)\b)',
+            r'\b(?:(?:dan|lalu|serta)\s+)?(?:terus|trus|trs|kemudian|selanjutnya|habis\s+itu|habis\s+tu|abis\s+itu|abis\s+tu|setelah\s+itu|sekalian)\b\s+|'
+            r'\blalu\s+(?=(?:(?:aku|saya|gue|gw|ku)\s+)?(?:beli|membeli|bayar|revisi|kirim|ambil|kerjakan|besok|lusa|rapat|tugas)\b)|'
+            r'\b(?:dan|serta|sama)\s+(?=(?:(?:aku|saya|gue|gw|ku)\s+)?(?:(?:udah|sudah|dah|mau|lagi|baru|tadi)\s+)?(?:revisi|kirim|belajar|hubungi|beli|membeli|bayar|membayar|jajan|makan|minum|belanja|transfer|dapat|gaji|kumpul|kumpulkan|kerjakan|tugas|quiz|kuis|rapat|meeting|jogging|ambil|besok|lusa|hari ini|malam ini)\b)',
             caseSensitive: false,
           ),
         )
@@ -645,8 +664,26 @@ class _BrainDumpFinanceScreenState extends State<BrainDumpFinanceScreen> {
         )
         .where((String segment) => segment.isNotEmpty)
         .toList();
+    // Gabungkan segmen awalan yang murni keterangan waktu ("Besok, ...", "Besok jam 8, ...")
+    // dengan segmen berikutnya, kecuali header tanggal daftar pengeluaran ("Kemarin", "Hari ini").
+    final List<String> segments = <String>[];
+    for (int i = 0; i < rawSegments.length; i++) {
+      final String cur = rawSegments[i];
+      final String curLower = cur.toLowerCase();
+      final bool isDateHeader = RegExp(
+        r'^(?:kemarin|hari ini|\d+\s+hari\s+(?:yang\s+)?lalu|\d{1,4}[-/]\d{1,2}[-/]\d{2,4})$',
+      ).hasMatch(curLower);
+      if (i + 1 < rawSegments.length &&
+          !isDateHeader &&
+          _isPureTemporalLocalSegment(cur)) {
+        rawSegments[i + 1] = '$cur ${rawSegments[i + 1]}';
+        continue;
+      }
+      segments.add(cur);
+    }
     BrainDumpItemType? groupType;
     String? groupDate;
+    DateTime? previousTaskDate;
     final List<BrainDumpItem> items = <BrainDumpItem>[];
 
     for (final String segment in segments) {
@@ -762,16 +799,63 @@ class _BrainDumpFinanceScreenState extends State<BrainDumpFinanceScreen> {
         String title = cleanedSegment
             .replaceAll(
               RegExp(
-                r'(?:rp\.?\s*)?\d+(?:[.,]\d+)*\s*(?:ribu|rb|juta|jt|k)?',
+                r'\b(?:hari\s+ini|kemarin\s+lusa|kemarin|kmrn|tadi\s+(?:pagi|siang|sore|malam)|pagi\s+ini|siang\s+ini|sore\s+ini|malam\s+ini|semalam|semalem)\b',
                 caseSensitive: false,
               ),
-              '',
+              ' ',
+            )
+            .replaceAll(
+              RegExp(
+                r'(?:rp\.?\s*)?\d+(?:[.,]\d+)*\s*(?:ribuan|ribu|rebu|rb|juta|jt|k)\b',
+                caseSensitive: false,
+              ),
+              ' ',
+            )
+            .replaceAll(RegExp(r'\brp\.?\s*\d[\d.,]*\b', caseSensitive: false), ' ')
+            .replaceAll(RegExp(r'\b\d{1,3}(?:\.\d{3})+\b'), ' ')
+            .replaceAll(RegExp(r'\b\d{4,9}\b'), ' ')
+            .replaceAll(
+              RegExp(
+                r'\b(?:seharga|harganya|harga|senilai|sebesar|sejumlah|sebanyak|nominal|rupiah|'
+                r'kena|keluar(?:in)?|ngabisin|'
+                r'setengah\s+juta|sejuta|seratus\s+ribu|goceng|ceban|goban|gocap)\b',
+                caseSensitive: false,
+              ),
+              ' ',
             )
             .replaceAll(RegExp(r'\s+'), ' ')
             .trim();
+        String prevTitle;
+        do {
+          prevTitle = title;
+          title = title
+              .replaceFirst(
+                RegExp(
+                  r'^(?:misalnya|misal|contohnya|tadi|barusan|baru\s+(?:saja|aja)|terus|trus|trs|lalu|dan|sama|'
+                  r'aku|saya|ku|gue|gw|kita|kami|'
+                  r'udah|sudah|dah|telah|baru|lagi|sempat|habis|abis|mau|pengen|ingin|'
+                  r'untuk|buat|sebesar)\s+',
+                  caseSensitive: false,
+                ),
+                '',
+              )
+              .trim();
+          final String withoutBuy = title
+              .replaceFirst(
+                RegExp(r'^(?:membeli|beli(?:in|kan)?)\s+', caseSensitive: false),
+                '',
+              )
+              .trim();
+          if (withoutBuy.isNotEmpty) {
+            title = withoutBuy;
+          }
+        } while (title != prevTitle);
         title = title
-            .replaceAll(
-              RegExp(r'^(?:untuk|buat|sebesar)\s+', caseSensitive: false),
+            .replaceFirst(
+              RegExp(
+                r'\s+(?:dan|terus|trus|lalu|sama|untuk|buat)$',
+                caseSensitive: false,
+              ),
               '',
             )
             .trim();
@@ -799,40 +883,125 @@ class _BrainDumpFinanceScreenState extends State<BrainDumpFinanceScreen> {
       }
 
       // Termasuk rencana pembayaran atau pembelian yang belum terjadi.
-      final DateTime due =
+      final bool isNextDayAfterPrevious = RegExp(
+        r'\b(?:besok\s*nya(?:\s+lagi)?|bsk\s*nya(?:\s+lagi)?|keesokan\s+harinya|hari\s+berikutnya)\b',
+        caseSensitive: false,
+      ).hasMatch(lower);
+      final bool isSameDayPeriod = RegExp(
+        r'\b(?:paginya|siangnya|sorenya|malamnya|malemnya)\b',
+        caseSensitive: false,
+      ).hasMatch(lower);
+      DateTime due =
           parseSchedule(effectiveSegment, useCurrentTimeAsDefault: true) ??
           dueAtCurrentTime();
+      if (isNextDayAfterPrevious && previousTaskDate != null) {
+        final DateTime nextDay = previousTaskDate.add(const Duration(days: 1));
+        due = DateTime(
+          nextDay.year,
+          nextDay.month,
+          nextDay.day,
+          due.hour,
+          due.minute,
+        );
+      } else if (isSameDayPeriod &&
+          parseDueDate(effectiveSegment) == null &&
+          previousTaskDate != null) {
+        due = DateTime(
+          previousTaskDate.year,
+          previousTaskDate.month,
+          previousTaskDate.day,
+          due.hour,
+          due.minute,
+        );
+      }
+      previousTaskDate = DateTime(due.year, due.month, due.day);
+
       final String category = detectTaskCategory(effectiveSegment);
       String title = cleanedSegment
           .replaceAll(
             RegExp(
-              r'\b(?:besok|lusa|hari ini|minggu depan|malam ini|pagi ini|siang ini|sore ini)\b',
+              r"\b(?:untuk\s+|pada\s+|sebelum\s+|di\s+)?(?:hari\s+)?(?:senin|selasa|rabu|kamis|jum'?at|sabtu|minggu|ahad)(?:\s+(?:depan|besok|ini))?\b",
               caseSensitive: false,
             ),
-            '',
+            ' ',
           )
           .replaceAll(
             RegExp(
-              r'\b(?:jam|pukul|pk)\.?\s*\d{1,2}(?:[:.]\d{2})?\s*(?:pagi|siang|sore|malam)?\b',
+              r'\b(?:besok\s*nya(?:\s+lagi)?|besok\s+lagi|bsk\s*nya(?:\s+lagi)?|keesokan\s+harinya|hari\s+berikutnya|besok|bsk|lusa|hari\s+ini|minggu\s+depan|paginya|siangnya|sorenya|malamnya|malemnya|malam\s+ini|malem\s+ini|pagi\s+ini|siang\s+ini|sore\s+ini)\b',
               caseSensitive: false,
             ),
-            '',
+            ' ',
           )
           .replaceAll(
             RegExp(
-              r'\b\d{1,2}:\d{2}\s*(?:pagi|siang|sore|malam)?\b',
+              r'\b(?:dari\s+)?(?:jam|pukul|pk\.?)\s*\d{1,2}(?:[:.]\d{2})?(?:\s*(?:pagi|siang|sore|malam|malem))?\s*(?:sampai(?:\s+dengan)?|s\.?d\.?|s/d|hingga|-|–)\s*(?:(?:jam|pukul|pk\.?)\s*)?\d{1,2}(?:[:.]\d{2})?(?:\s*(?:pagi|siang|sore|malam|malem))?\b',
               caseSensitive: false,
             ),
-            '',
+            ' ',
           )
           .replaceAll(
             RegExp(
-              r'^(?:ada|harus|jangan lupa|tolong|mau|pengen|ingin)\s+',
+              r'\b(?:jam|pukul|pk)\.?\s*\d{1,2}(?:[:.]\d{2})?\s*(?:pagi|siang|sore|malam|malem)?\b',
               caseSensitive: false,
             ),
-            '',
+            ' ',
+          )
+          .replaceAll(
+            RegExp(
+              r'\b\d{1,2}:\d{2}\s*(?:pagi|siang|sore|malam|malem)?\b',
+              caseSensitive: false,
+            ),
+            ' ',
+          )
+          .replaceAll(
+            RegExp(
+              r"\b(?:(?:habis|abis|setelah|sebelum|ba'?da)\s+)?(?:subuh|dzuhur|zuhur|dhuhur|ashar|asar|maghrib|magrib|isya|isa)\b|\btengah\s+malam\b|\bpagi[- ]pagi\b|\bsiang\s+bolong\b",
+              caseSensitive: false,
+            ),
+            ' ',
+          )
+          .replaceAll(
+            RegExp(
+              r'\b(?:deadline(?:nya)?|tenggat(?:nya)?|paling\s+lambat|dikumpul(?:in|kan)?|batas\s+waktu)\b',
+              caseSensitive: false,
+            ),
+            ' ',
           )
           .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+      String prevTaskTitle;
+      do {
+        prevTaskTitle = title;
+        title = title
+            .replaceFirst(
+              RegExp(
+                r'^(?:misalnya|misal|tolong|coba|aku|saya|ku|gue|gw|kita|'
+                r'udah|sudah|ada|harus|perlu|wajib|jangan\s+lupa|'
+                r'buat(?:kan|in)?|bikin(?:kan|in)?|catat(?:kan|in)?|'
+                r'mau|pengen|ingin|akan|bakal)\s+',
+                caseSensitive: false,
+              ),
+              '',
+            )
+            .trim();
+        final String withoutLeadNoun = title
+            .replaceFirst(
+              RegExp(r'^(?:acara|kegiatan|agenda|jadwal)\s+', caseSensitive: false),
+              '',
+            )
+            .trim();
+        if (withoutLeadNoun.isNotEmpty) {
+          title = withoutLeadNoun;
+        }
+      } while (title != prevTaskTitle);
+      title = title
+          .replaceFirst(
+            RegExp(
+              r'\s+(?:sampai|hingga|dari|untuk|buat|dan|terus|trus)$',
+              caseSensitive: false,
+            ),
+            '',
+          )
           .trim();
 
       if (title.isEmpty) {
@@ -868,6 +1037,41 @@ class _BrainDumpFinanceScreenState extends State<BrainDumpFinanceScreen> {
     }
 
     return _orderFinanceThenTasks(items);
+  }
+
+  bool _isPureTemporalLocalSegment(String segment) {
+    final String stripped = segment
+        .replaceAll(
+          RegExp(
+            r"\b(?:hari\s+)?(?:senin|selasa|rabu|kamis|jum'?at|sabtu|minggu|ahad)(?:\s+(?:depan|besok|ini|kemarin|kmrn|lalu))?\b",
+            caseSensitive: false,
+          ),
+          ' ',
+        )
+        .replaceAll(
+          RegExp(
+            r'\b(?:hari\s+ini|besok\s*nya(?:\s+lagi)?|besok|bsk|lusa|kemarin|kmrn|tadi|nanti|pagi|siang|sore|malam|malem|minggu\s+depan|akhir\s+pekan)\b',
+            caseSensitive: false,
+          ),
+          ' ',
+        )
+        .replaceAll(
+          RegExp(
+            r'\b(?:dari\s+)?(?:jam|pukul|pk\.?)\s*\d{1,2}(?:[:.]\d{2})?(?:\s*(?:sampai(?:\s+dengan)?|s\.?d\.?|s/d|hingga|-|–)\s*(?:(?:jam|pukul|pk\.?)\s*)?\d{1,2}(?:[:.]\d{2})?)?\b',
+            caseSensitive: false,
+          ),
+          ' ',
+        )
+        .replaceAll(
+          RegExp(
+            r"\b(?:(?:habis|abis|setelah|sebelum|ba'?da)\s+)?(?:subuh|dzuhur|zuhur|dhuhur|ashar|asar|maghrib|magrib|isya|isa)\b",
+            caseSensitive: false,
+          ),
+          ' ',
+        )
+        .replaceAll(RegExp(r'[^a-zA-Z0-9]+'), '')
+        .trim();
+    return stripped.isEmpty;
   }
 
   /// Memperbaiki item menggunakan AI atau fallback lokal cerdas bila offline.

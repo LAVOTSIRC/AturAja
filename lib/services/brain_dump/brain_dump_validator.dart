@@ -48,45 +48,9 @@ class BrainDumpValidator {
   }) {
     String text = raw.trim();
 
-    // Hapus kata pengantar perintah di awal
-    text = text
-        .replaceFirst(
-          RegExp(
-            r'^(?:tolong|coba|mohon|bantu|plis|please|eh|oi|hey)\s+',
-            caseSensitive: false,
-          ),
-          '',
-        )
-        .replaceFirst(
-          RegExp(
-            r'^(?:buat(?:kan|in)?|bikin(?:kan|in)?|tambah(?:kan|in)?|catat(?:kan|in)?|masukk?an|inget(?:in|kan)?(?:\s+aku)?|jangan\s+lupa|ada|harus|perlu|wajib|mau|pengen|ingin)\s+',
-            caseSensitive: false,
-          ),
-          '',
-        )
-        .trim();
-
-    // Normalisasi verba informal umum di awal judul tugas
-    if (isTask) {
-      text = text.replaceFirstMapped(
-        RegExp(r'^kerjain\b', caseSensitive: false),
-        (_) => 'Kerjakan',
-      );
-      text = text.replaceFirstMapped(
-        RegExp(r'^kumpulin\b', caseSensitive: false),
-        (_) => 'Kumpulkan',
-      );
-      text = text.replaceFirstMapped(
-        RegExp(r'^tgs\b', caseSensitive: false),
-        (_) => 'Tugas',
-      );
-      text = text.replaceFirstMapped(
-        RegExp(r'^prak\b', caseSensitive: false),
-        (_) => 'Praktikum',
-      );
-    }
-
-    // Hapus ekspresi tanggal & jam agar judul bersih ("Buat tugas hari Senin grafkom" -> "Tugas Grafkom")
+    // 1. Hapus ekspresi tanggal & jam terlebih dahulu agar prefix waktu seperti
+    //    "Hari ini aku habis beli makan 32000" tidak menghalangi pembersihan
+    //    subjek/verba di langkah berikutnya.
     text = text
         .replaceAll(
           RegExp(
@@ -97,7 +61,7 @@ class BrainDumpValidator {
         )
         .replaceAll(
           RegExp(
-            r'\b(?:hari\s+ini|besok|bsk|lusa|kemarin\s+lusa|kemarin|kmrn|tadi\s+(?:pagi|siang|sore|malam)|nanti\s+(?:pagi|siang|sore|malam)|malam\s+ini|sore\s+ini|semalam|tadi|minggu\s+depan|akhir\s+pekan|akhir\s+bulan|awal\s+bulan\s+depan)\b',
+            r'\b(?:hari\s+ini|besok\s*nya(?:\s+lagi)?|besok\s+lagi|bsk\s*nya(?:\s+lagi)?|keesokan\s+harinya|hari\s+berikutnya|kemarin\s+lusa|kemarin\s*nya(?:\s+lagi)?|kemaren\s*nya(?:\s+lagi)?|besok|bsk|lusa|kemarin|kemaren|kmrn|tadi\s+(?:pagi|siang|sore|malam|malem)|nanti\s+(?:pagi|siang|sore|malam|malem)|pagi\s+ini|siang\s+ini|sore\s+ini|malam\s+ini|malem\s+ini|paginya|siangnya|sorenya|malamnya|malemnya|semalam|semalem|tadi|minggu\s+depan|akhir\s+pekan|akhir\s+bulan|awal\s+bulan\s+depan)\b',
             caseSensitive: false,
           ),
           ' ',
@@ -111,7 +75,28 @@ class BrainDumpValidator {
         )
         .replaceAll(
           RegExp(
-            r'\b(?:jam|pukul|pk\.?)\s*\d{1,2}(?:[:.]\d{2})?(?:\s*(?:kurang|lewat|lebih)\s*(?:\d{1,2}|seperempat))?(?:\s*(?:pagi|siang|sore|malam))?\b',
+            r'\b(?:dari\s+)?(?:jam|pukul|pk\.?)\s*\d{1,2}(?:[:.]\d{2})?(?:\s*(?:pagi|siang|sore|malam|malem))?\s*(?:sampai(?:\s+dengan)?|s\.?d\.?|s/d|hingga|-|–)\s*(?:(?:jam|pukul|pk\.?)\s*)?\d{1,2}(?:[:.]\d{2})?(?:\s*(?:pagi|siang|sore|malam|malem))?\b',
+            caseSensitive: false,
+          ),
+          ' ',
+        )
+        .replaceAll(
+          RegExp(
+            r'\b(?:jam|pukul|pk\.?)\s*\d{1,2}(?:[:.]\d{2})?(?:\s*(?:kurang|lewat|lebih)\s*(?:\d{1,2}|seperempat))?(?:\s*(?:pagi|siang|sore|malam|malem))?\b',
+            caseSensitive: false,
+          ),
+          ' ',
+        )
+        .replaceAll(
+          RegExp(
+            r"\b(?:(?:habis|abis|setelah|sebelum|ba'?da)\s+)?(?:subuh|dzuhur|zuhur|dhuhur|ashar|asar|maghrib|magrib|isya|isa)\b|\btengah\s+malam\b|\bpagi[- ]pagi\b|\bsiang\s+bolong\b",
+            caseSensitive: false,
+          ),
+          ' ',
+        )
+        .replaceAll(
+          RegExp(
+            r'\b(?:sampai(?:\s+dengan)?|hingga)\s+(?:selesai|kelar)\b',
             caseSensitive: false,
           ),
           ' ',
@@ -137,9 +122,103 @@ class BrainDumpValidator {
         .replaceAll(
           RegExp(r'\b(?:\d{1,3}|satu|dua|tiga|empat|lima)\s+(?:hari|minggu)\s+(?:lagi|lalu)\b', caseSensitive: false),
           ' ',
-        );
+        )
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
 
-    // Jika bukan tugas (transaksi), hapus nominal dari judul agar rapi
+    // 2. Hapus kata pengantar perintah, subjek, dan filler percakapan di awal
+    //    secara berulang ("Hari ini aku habis beli makan 32000" -> "makan")
+    String previous;
+    do {
+      previous = text;
+      text = text
+          .replaceFirst(
+            RegExp(
+              r'^(?:tolong|coba|mohon|bantu|plis|please|eh\s+iya|eh|oh\s+iya|oi|hey|'
+              r'oke|ok|jadi|gini|nih|banget|bgt|'
+              r'misalnya|misal|contohnya|kayaknya|barusan|baru\s+(?:saja|aja)|'
+              r'tadi|semalam|semalem|terus|trus|trs|lalu|kemudian|dan|sama)\s+',
+              caseSensitive: false,
+            ),
+            '',
+          )
+          .replaceFirst(
+            RegExp(
+              r'^(?:buat(?:kan|in)?|bikin(?:kan|in)?|tambah(?:kan|in)?|'
+              r'catat(?:kan|in)?|masukk?an|tulis(?:kan|in)?|simpan(?:kan)?|'
+              r'inget(?:in|kan)?(?:\s+aku)?|jangan\s+lupa|'
+              r'aku|saya|ku|gue|gw|kita|kami|'
+              r'udah|sudah|dah|telah|baru|lagi|sempat|habis|abis|'
+              r'ada|harus|perlu|wajib|mau|pengen|ingin|akan|bakal)\s+',
+              caseSensitive: false,
+            ),
+            '',
+          )
+          .trim();
+      if (isTask) {
+        final String strippedLead = text
+            .replaceFirst(
+              RegExp(
+                r'^(?:acara|kegiatan|agenda|jadwal)\s+',
+                caseSensitive: false,
+              ),
+              '',
+            )
+            .trim();
+        if (strippedLead.isNotEmpty) {
+          text = strippedLead;
+        }
+      }
+      if (!isTask) {
+        final String strippedVerb = text
+            .replaceFirst(
+              RegExp(
+                r'^(?:membeli|beli(?:in|kan)?|jajan|dikasih|keluar(?:in)?|ngabisin|kena|pengeluaran|pemasukan|transaksi)\s+',
+                caseSensitive: false,
+              ),
+              '',
+            )
+            .trim();
+        if (strippedVerb.isNotEmpty) {
+          text = strippedVerb;
+        }
+      }
+    } while (text != previous);
+
+    if (isTask) {
+      text = text
+          .replaceAll(
+            RegExp(
+              r'\b(?:deadline(?:nya)?|tenggat(?:nya)?|paling\s+lambat|dikumpul(?:in|kan)?|batas\s+waktu)\b',
+              caseSensitive: false,
+            ),
+            ' ',
+          )
+          .replaceAll(RegExp(r'\s+'), ' ')
+          .trim();
+    }
+
+    // 3. Normalisasi verba informal umum di awal judul tugas
+    if (isTask) {
+      text = text.replaceFirstMapped(
+        RegExp(r'^kerjain\b', caseSensitive: false),
+        (_) => 'Kerjakan',
+      );
+      text = text.replaceFirstMapped(
+        RegExp(r'^kumpulin\b', caseSensitive: false),
+        (_) => 'Kumpulkan',
+      );
+      text = text.replaceFirstMapped(
+        RegExp(r'^tgs\b', caseSensitive: false),
+        (_) => 'Tugas',
+      );
+      text = text.replaceFirstMapped(
+        RegExp(r'^prak\b', caseSensitive: false),
+        (_) => 'Praktikum',
+      );
+    }
+
+    // Jika bukan tugas (transaksi), hapus nominal & kata pengantar harga agar judul rapi
     if (!isTask) {
       text = text
           .replaceAll(
@@ -150,7 +229,17 @@ class BrainDumpValidator {
             ' ',
           )
           .replaceAll(RegExp(r'\brp\.?\s*\d[\d.,]*\b', caseSensitive: false), ' ')
-          .replaceAll(RegExp(r'\b\d{1,3}(?:\.\d{3})+\b'), ' ');
+          .replaceAll(RegExp(r'\b\d{1,3}(?:\.\d{3})+\b'), ' ')
+          .replaceAll(RegExp(r'\b\d{4,9}\b'), ' ')
+          .replaceAll(
+            RegExp(
+              r'\b(?:seharga|harganya|harga|senilai|sebesar|sejumlah|sebanyak|totalnya|nominal|rupiah|rp\.?|'
+              r'kena|keluar(?:in)?|ngabisin|'
+              r'setengah\s+juta|sejuta|seratus\s+ribu|goceng|ceban|goban|gocap)\b',
+              caseSensitive: false,
+            ),
+            ' ',
+          );
     }
 
     // Rapikan tanda baca & kata hubung menggantung di awal/akhir
@@ -158,8 +247,20 @@ class BrainDumpValidator {
         .replaceAll(RegExp(r'\s+'), ' ')
         .replaceFirst(RegExp(r'^[,.:;\-\s]+'), '')
         .replaceFirst(RegExp(r'[,.:;\-\s]+$'), '')
-        .replaceFirst(RegExp(r'^(?:untuk|pada|sebelum|di|aja|deh|dong)\s+', caseSensitive: false), '')
-        .replaceFirst(RegExp(r'\s+(?:untuk|pada|sebelum|di|aja|deh|dong)$', caseSensitive: false), '')
+        .replaceFirst(
+          RegExp(
+            r'^(?:untuk|buat|pada|sebelum|sampai|hingga|dari|di|aja|deh|dong|dan|terus|trus|lalu|sama|serta)\s+',
+            caseSensitive: false,
+          ),
+          '',
+        )
+        .replaceFirst(
+          RegExp(
+            r'\s+(?:untuk|buat|pada|sebelum|sampai|hingga|dari|di|aja|deh|dong|dan|terus|trus|lalu|sama|serta)$',
+            caseSensitive: false,
+          ),
+          '',
+        )
         .trim();
 
     if (isTask) {
@@ -603,9 +704,9 @@ class BrainDumpValidator {
     ).hasMatch(lower)) {
       return 'Tugas Kuliah';
     }
-    if (RegExp(r'\b(?:bayar|kos|listrik|uang|transfer|tagihan|belanja|beli)\b')
+    if (RegExp(r'\b(?:olahraga|lari|jogging|gym|futsal|badminton|renang|sepeda|workout)\b')
         .hasMatch(lower)) {
-      return 'Keuangan';
+      return 'Olahraga';
     }
     if (RegExp(r'\b(?:rapat|meeting|bem|organisasi|himpunan|panitia|proker)\b')
         .hasMatch(lower)) {
@@ -614,9 +715,10 @@ class BrainDumpValidator {
     if (RegExp(r'\b(?:laundry|cuci|setrika)\b').hasMatch(lower)) {
       return 'Laundry';
     }
-    if (RegExp(r'\b(?:olahraga|lari|jogging|gym|futsal|badminton)\b')
-        .hasMatch(lower)) {
-      return 'Olahraga';
+    if (RegExp(
+      r'\b(?:bayar|sewa\s+kos|uang\s+kos|tagihan|listrik|uang|transfer|belanja|beli)\b',
+    ).hasMatch(lower)) {
+      return 'Keuangan';
     }
     return 'Pribadi';
   }

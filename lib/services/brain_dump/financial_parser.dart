@@ -60,6 +60,22 @@ class FinancialParser {
   static ParsedAmount? parseAmount(String text) {
     final String lower = text.toLowerCase();
 
+    // 0. Bahasa gaul & bilangan kata Indonesia yang umum
+    const Map<String, int> slangAmounts = <String, int>{
+      'setengah juta': 500000,
+      'sejuta': 1000000,
+      'seratus ribu': 100000,
+      'goceng': 5000,
+      'ceban': 10000,
+      'goban': 50000,
+      'gocap': 50000,
+    };
+    for (final MapEntry<String, int> entry in slangAmounts.entries) {
+      if (RegExp('\\b${RegExp.escape(entry.key)}\\b').hasMatch(lower)) {
+        return ParsedAmount(amount: entry.value, raw: entry.key);
+      }
+    }
+
     // 1. Nominal majemuk: "2 juta 500 ribu" / "1 jt 250 rb"
     final RegExpMatch? compound = RegExp(
       r'(?:rp\.?\s*)?(\d{1,3})\s*(?:juta|jt)\s+(\d{1,3})\s*(?:ribu|ribuan|rebu|rb|k)\b',
@@ -285,11 +301,14 @@ class FinancialParser {
     ).hasMatch(lower);
 
     if (hasExpenseKeyword || amount != null) {
-      // Hati-hati: tugas masa depan / aksi "ambil laundry besok" tanpa nominal bukan pengeluaran
+      // Hati-hati: tugas/jadwal/olahraga/acara masa depan tanpa nominal
+      // (mis. "ambil laundry besok", "jumat besok ada acara jogging bersama orang kos")
+      // BUKAN pengeluaran aktual.
       final bool isClearlyTask = RegExp(
-        r'\b(?:tugas|tgs|praktikum|prak|laporan|kuis|quiz|ujian|uts|uas|skripsi|makalah|presentasi|rapat|meeting|kuliah|kelas|revisi|kerjain|kerjakan|kumpul|kumpulkan|belajar|grafkom|metopel|ambil|ingetin|ingatkan|bawa)\b',
+        r'\b(?:tugas|tgs|praktikum|prak|laporan|kuis|quiz|ujian|uts|uas|skripsi|makalah|presentasi|rapat|meeting|kuliah|kelas|revisi|kerjain|kerjakan|kumpul|kumpulkan|belajar|grafkom|metopel|ambil|ingetin|ingatkan|bawa|jogging|lari|gym|olahraga|futsal|badminton|renang|sepeda|workout|acara|kegiatan|agenda|jadwal|nongkrong|ketemu|diskusi|seminar|workshop|lomba)\b',
       ).hasMatch(lower);
-      if (isClearlyTask && amount == null) {
+      if ((isClearlyTask || (hasFuturePlanMarker && !hasCompletedMarker)) &&
+          amount == null) {
         return const FinancialInterpretation(kind: FinancialKind.none);
       }
       if (hasExpenseKeyword) {

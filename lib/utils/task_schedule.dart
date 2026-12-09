@@ -31,6 +31,7 @@ int applyDayPeriod(int hour, String? period) {
     case 'sore':
       return hour < 12 ? hour + 12 : hour;
     case 'malam':
+    case 'malem':
       if (hour == 12) {
         return 0;
       }
@@ -70,28 +71,79 @@ DateTime dueAtCurrentTime({DateTime? now}) {
   );
 }
 
-/// Membaca jam dari teks bebas, contoh: "jam 8 malam", "pukul 07.30",
-/// "jam 15:45", atau "08:00". Mengembalikan null jika jam tidak disebut.
+/// Membaca jam dari teks bebas, contoh: "jam 8 malam", "jam 8 sampai jam 10",
+/// "jam 7 sampai 9 malam", "pukul 07.30", "habis maghrib", atau "08:00".
+/// Mengembalikan null jika jam tidak disebut.
 ClockTime? parseClockTime(String text) {
   final String lower = text.toLowerCase();
 
+  // 1. Rentang waktu: "jam 8 sampai jam 10", "jam 7 sampai 9 malam", "08.00-10.00"
+  //    Gunakan jam mulai, dan warisi periode (pagi/siang/sore/malam) dari akhir jika di awal kosong.
+  final RegExpMatch? range = RegExp(
+    r'\b(?:dari\s+)?(?:jam|pukul|pk\.?)\s*(\d{1,2})(?:[:.](\d{2}))?(?:\s*(pagi|siang|sore|malam|malem))?\s*(?:sampai(?:\s+dengan)?|s\.?d\.?|s/d|hingga|-|–)\s*(?:(?:jam|pukul|pk\.?)\s*)?(\d{1,2})(?:[:.](\d{2}))?(?:\s*(pagi|siang|sore|malam|malem))?\b',
+  ).firstMatch(lower);
+  if (range != null) {
+    final String? period = range.group(3) ?? range.group(6);
+    final int hour = applyDayPeriod(int.parse(range.group(1)!), period);
+    return _validClock(hour, int.tryParse(range.group(2) ?? '0') ?? 0);
+  }
+
   final RegExpMatch? keyword = RegExp(
-    r'\b(?:jam|pukul|pk)\.?\s*(\d{1,2})(?:[:.](\d{2}))?\s*(pagi|siang|sore|malam)?\b',
+    r'\b(?:(pagi|siang|sore|malam|malem)(?:nya)?\s+)?(?:jam|pukul|pk)\.?\s*(\d{1,2})(?:[:.](\d{2}))?\s*(pagi|siang|sore|malam|malem)?\b',
   ).firstMatch(lower);
   if (keyword != null) {
+    final String? period = keyword.group(4) ?? keyword.group(1);
     final int hour = applyDayPeriod(
-      int.parse(keyword.group(1)!),
-      keyword.group(3),
+      int.parse(keyword.group(2)!),
+      period,
     );
-    return _validClock(hour, int.tryParse(keyword.group(2) ?? '0') ?? 0);
+    return _validClock(hour, int.tryParse(keyword.group(3) ?? '0') ?? 0);
   }
 
   final RegExpMatch? colon = RegExp(
-    r'\b(\d{1,2}):(\d{2})\s*(pagi|siang|sore|malam)?\b',
+    r'\b(\d{1,2}):(\d{2})\s*(pagi|siang|sore|malam|malem)?\b',
   ).firstMatch(lower);
   if (colon != null) {
     final int hour = applyDayPeriod(int.parse(colon.group(1)!), colon.group(3));
     return _validClock(hour, int.parse(colon.group(2)!));
+  }
+
+  // 2. Ekspresi waktu salat & natural bahasa Indonesia sehari-hari
+  if (RegExp(r"\b(?:habis|abis|setelah|ba'?da)\s+subuh\b|\bsubuh\b").hasMatch(lower)) {
+    return (hour: 5, minute: 0);
+  }
+  if (RegExp(r"\b(?:habis|abis|setelah|ba'?da)\s+(?:dzuhur|zuhur|dhuhur)\b").hasMatch(lower)) {
+    return (hour: 12, minute: 30);
+  }
+  if (RegExp(r'\b(?:dzuhur|zuhur|dhuhur)\b').hasMatch(lower)) {
+    return (hour: 12, minute: 0);
+  }
+  if (RegExp(r"\b(?:habis|abis|setelah|ba'?da)\s+(?:ashar|asar)\b").hasMatch(lower)) {
+    return (hour: 15, minute: 30);
+  }
+  if (RegExp(r'\b(?:ashar|asar)\b').hasMatch(lower)) {
+    return (hour: 15, minute: 0);
+  }
+  if (RegExp(r"\b(?:habis|abis|setelah|ba'?da)\s+(?:maghrib|magrib)\b").hasMatch(lower)) {
+    return (hour: 18, minute: 30);
+  }
+  if (RegExp(r'\b(?:maghrib|magrib)\b').hasMatch(lower)) {
+    return (hour: 18, minute: 0);
+  }
+  if (RegExp(r"\b(?:habis|abis|setelah|ba'?da)\s+(?:isya|isa)\b").hasMatch(lower)) {
+    return (hour: 19, minute: 30);
+  }
+  if (RegExp(r'\b(?:isya|isa)\b').hasMatch(lower)) {
+    return (hour: 19, minute: 0);
+  }
+  if (RegExp(r'\btengah\s+malam\b').hasMatch(lower)) {
+    return (hour: 23, minute: 59);
+  }
+  if (RegExp(r'\bpagi[- ]pagi\b').hasMatch(lower)) {
+    return (hour: 7, minute: 0);
+  }
+  if (RegExp(r'\bsiang\s+bolong\b').hasMatch(lower)) {
+    return (hour: 12, minute: 0);
   }
   return null;
 }
@@ -212,10 +264,45 @@ DateTime? parseDueDate(String text, {DateTime? now}) {
     }
   }
 
-  if (lower.contains('lusa')) {
+  // Cek "<nama hari> besok/depan/ini" SEBELUM "besok" tunggal agar
+  // "jumat besok" menghasilkan hari Jumat, bukan hari ini + 1!
+  // Catatan: "minggu depan" tanpa kata "hari" berarti +7 hari (pekan depan), bukan hari Minggu.
+  final RegExpMatch? qualifiedWeekday = RegExp(
+    r"\b(hari\s+)?(senin|selasa|rabu|kamis|jum'?at|sabtu|minggu|ahad)\s+(depan|besok|ini)\b",
+  ).firstMatch(lower);
+  if (qualifiedWeekday != null) {
+    final bool hasHariPrefix = qualifiedWeekday.group(1) != null;
+    final String token = qualifiedWeekday.group(2)!;
+    final String modifier = qualifiedWeekday.group(3)!;
+    final bool isNextWeekPhrase =
+        token == 'minggu' && modifier == 'depan' && !hasHariPrefix;
+    if (!isNextWeekPhrase) {
+      final int? targetWeekday = switch (token) {
+        'senin' => DateTime.monday,
+        'selasa' => DateTime.tuesday,
+        'rabu' => DateTime.wednesday,
+        'kamis' => DateTime.thursday,
+        'jumat' || "jum'at" => DateTime.friday,
+        'sabtu' => DateTime.saturday,
+        'minggu' || 'ahad' => DateTime.sunday,
+        _ => null,
+      };
+      if (targetWeekday != null) {
+        int diff = (targetWeekday - today.weekday + 7) % 7;
+        if (diff == 0 && modifier != 'ini') {
+          diff = 7;
+        }
+        return today.add(Duration(days: diff));
+      }
+    }
+  }
+
+  if (RegExp(
+        r'\b(?:lusa|besok\s*nya(?:\s+lagi)?|besok\s+lagi|bsk\s*nya(?:\s+lagi)?|keesokan\s+harinya)\b',
+      ).hasMatch(lower)) {
     return today.add(const Duration(days: 2));
   }
-  if (lower.contains('besok')) {
+  if (lower.contains('besok') || RegExp(r'\bbsk\b').hasMatch(lower)) {
     return today.add(const Duration(days: 1));
   }
   if (lower.contains('hari ini')) {

@@ -249,6 +249,34 @@ class TemporalResolver {
       rawExpr = 'akhir pekan';
     }
 
+    // 3d-bis. Nama hari dengan modifier eksplisit ("jumat besok", "senin depan", "sabtu ini")
+    // HARUS dicek sebelum "besok" tunggal agar "jumat besok" tidak jatuh ke besok (+1 hari).
+    // Catatan: "minggu depan" tanpa kata "hari" berarti pekan depan (+7 hari), bukan hari Minggu.
+    if (date == null) {
+      final RegExpMatch? qualifiedWeekday = RegExp(
+        r"\b(hari\s+)?(senin|selasa|rabu|kamis|jum'?at|sabtu|minggu|ahad)\s+(depan|besok|ini)\b",
+      ).firstMatch(lower);
+      if (qualifiedWeekday != null) {
+        final bool hasHariPrefix = qualifiedWeekday.group(1) != null;
+        final String token = qualifiedWeekday.group(2)!;
+        final String mod = qualifiedWeekday.group(3)!;
+        final bool isNextWeekPhrase =
+            token == 'minggu' && mod == 'depan' && !hasHariPrefix;
+        if (!isNextWeekPhrase) {
+          final int? target = _parseWeekday(token);
+          explicitWeekdayMentioned = target;
+          if (target != null) {
+            int diff = (target - today.weekday + 7) % 7;
+            if (diff == 0 && mod != 'ini') {
+              diff = 7;
+            }
+            date = today.add(Duration(days: diff));
+            rawExpr = qualifiedWeekday.group(0);
+          }
+        }
+      }
+    }
+
     // 3e. Kemarin lusa / kemarin / tadi pagi / tadi malam / besok / lusa / hari ini / nanti malam
     if (date == null) {
       final RegExpMatch? daysAgoNum = RegExp(
@@ -264,7 +292,9 @@ class TemporalResolver {
         lower,
       );
 
-      if (RegExp(r'\bkemarin\s+lusa\b').hasMatch(lower)) {
+      if (RegExp(
+        r'\b(?:kemarin\s+lusa|kemarin\s*nya(?:\s+lagi)?|kemaren\s*nya(?:\s+lagi)?)\b',
+      ).hasMatch(lower)) {
         date = today.subtract(const Duration(days: 2));
         rawExpr = 'kemarin lusa';
       } else if (daysAgoNum != null) {
@@ -274,7 +304,7 @@ class TemporalResolver {
             1;
         date = today.subtract(Duration(days: n));
         rawExpr = daysAgoNum.group(0);
-      } else if (RegExp(r'\b(?:kemarin|kmrn)\b').hasMatch(lower)) {
+      } else if (RegExp(r'\b(?:kemarin|kemaren|kmrn)\b').hasMatch(lower)) {
         // Cek apakah "Senin kemarin" / "<hari> kemarin"
         final RegExpMatch? pastWeekday = RegExp(
           r"\b(senin|selasa|rabu|kamis|jum'?at|sabtu|minggu|ahad)\s+(?:kemarin|kmrn|lalu)\b",
@@ -296,7 +326,9 @@ class TemporalResolver {
       } else if (RegExp(r'\btadi\s+(?:pagi|siang|sore)\b|\btadi\b').hasMatch(lower)) {
         date = today;
         rawExpr = 'tadi';
-      } else if (RegExp(r'\blusa\b').hasMatch(lower)) {
+      } else if (RegExp(
+        r'\b(?:lusa|besok\s*nya(?:\s+lagi)?|besok\s+lagi|bsk\s*nya(?:\s+lagi)?|keesokan\s+harinya)\b',
+      ).hasMatch(lower)) {
         date = today.add(const Duration(days: 2));
         rawExpr = 'lusa';
       } else if (RegExp(r'\b(?:besok|bsk)\b').hasMatch(lower)) {
@@ -519,9 +551,18 @@ class TemporalResolver {
       }
     }
 
+    // Jika ekspresi relatif merujuk ke klausa sebelumnya ("besoknya lagi",
+    // "kemarinnya lagi") dan tanggal terangkai sudah dihitung, pertahankan
+    // parsedAiDate agar rantai 3+ hari atau Senin->besoknya tetap utuh.
+    final bool isChainedRelative = RegExp(
+      r'\b(?:besok\s*nya(?:\s+lagi)?|bsk\s*nya(?:\s+lagi)?|keesokan\s+harinya|hari\s+berikutnya|kemarin\s*nya(?:\s+lagi)?|kemaren\s*nya(?:\s+lagi)?)\b',
+      caseSensitive: false,
+    ).hasMatch(sourceText);
     // Jika teks sumber eksplisit menyebut tanggal/hari, tanggal deterministik
     // dari kode Dart menang atas tebakan kalender AI.
-    final DateTime? finalDate = local.date ?? (local.isVague ? null : parsedAiDate);
+    final DateTime? finalDate = (isChainedRelative && parsedAiDate != null)
+        ? parsedAiDate
+        : (local.date ?? (local.isVague ? null : parsedAiDate));
     final ClockTime? finalTime = local.time ?? parsedAiTime;
 
     return TemporalResolution(

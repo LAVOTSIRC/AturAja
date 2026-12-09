@@ -168,9 +168,18 @@ class BrainDumpPipeline {
       }
     }
 
-    // Jika AI tidak tersedia atau tidak mengembalikan item, jalankan engine lokal
+    // Jika AI tidak tersedia atau tidak mengembalikan item, jalankan engine lokal.
+    // Jika AI hanya mengembalikan sebagian item dari kalimat multi-klausa
+    // (mis. "beli game FM27 50k dan terus beli makan 32000" -> AI lupa item kedua),
+    // lengkapi item yang terlewat secara deterministik tanpa menduplikasi.
     if (rawActions.isEmpty) {
       rawActions = _parseLocally(cleanInput, now: ref);
+    } else if (usedAi) {
+      rawActions = _mergeMissingLocalActions(
+        aiActions: rawActions,
+        input: cleanInput,
+        now: ref,
+      );
     }
 
     // 7. Deterministic Validation Layer pada setiap action
@@ -646,6 +655,8 @@ class BrainDumpPipeline {
     final List<BrainDumpAction> results = <BrainDumpAction>[];
     String? inheritedDate;
     bool inheritedPastContext = false;
+    DateTime? previousTaskDate;
+    DateTime? previousTxDate;
 
     for (final String seg in segments) {
       final String segment = seg.trim();
@@ -658,14 +669,33 @@ class BrainDumpPipeline {
         now: now,
         context: TemporalContext.transaction,
       );
-      if (segTemporal.isoDate != null &&
-          RegExp(r'\b(?:kemarin|kmrn|lalu|tadi)\b').hasMatch(lower)) {
-        inheritedDate = segTemporal.isoDate;
+      final bool isPreviousDayChain = RegExp(
+        r'\b(?:kemarin\s*nya(?:\s+lagi)?|kemaren\s*nya(?:\s+lagi)?)\b',
+      ).hasMatch(lower);
+      String? txDateIso = segTemporal.isoDate;
+      if (isPreviousDayChain && previousTxDate != null) {
+        final DateTime prevDay = previousTxDate.subtract(
+          const Duration(days: 1),
+        );
+        txDateIso =
+            '${prevDay.year.toString().padLeft(4, '0')}-'
+            '${prevDay.month.toString().padLeft(2, '0')}-'
+            '${prevDay.day.toString().padLeft(2, '0')}';
+      }
+      if (txDateIso != null &&
+          RegExp(r'\b(?:kemarin|kemaren|kmrn|lalu|tadi)\b').hasMatch(lower)) {
+        inheritedDate = txDateIso;
         inheritedPastContext = true;
       }
 
-      // Lewati negasi pada klausa individual
+      // Lewati negasi atau basa-basi pengantar murni ("Oke jadi gini", "Eh iya", "Halo")
       if (_isGlobalNegation(segment)) continue;
+      if (RegExp(
+        r'^(?:(?:oke|ok|jadi|gini|begini|eh|oh|iya|ya|halo|hai|hi|bro|min|tolong|coba|misalnya|misal|nah|nih|btw)\s*)+$',
+        caseSensitive: false,
+      ).hasMatch(segment.replaceAll(RegExp(r'[,.:;!?]+'), ' ').trim())) {
+        continue;
+      }
 
       final FinancialInterpretation fin = FinancialParser.interpret(segment);
       if (fin.kind == FinancialKind.expense ||
@@ -674,6 +704,11 @@ class BrainDumpPipeline {
           fin.kind == FinancialKind.debtPayment) {
         final bool isIncome =
             fin.kind == FinancialKind.income || fin.kind == FinancialKind.refund;
+        final String? resolvedTxDate =
+            txDateIso ?? (inheritedPastContext ? inheritedDate : null);
+        if (resolvedTxDate != null) {
+          previousTxDate = DateTime.tryParse(resolvedTxDate) ?? previousTxDate;
+        }
         results.add(
           BrainDumpAction(
             actionId: newDocumentId(),
@@ -687,8 +722,7 @@ class BrainDumpPipeline {
             amount: fin.parsedAmount?.amount,
             isApproximateAmount: fin.parsedAmount?.isApproximate ?? false,
             category: fin.suggestedCategory,
-            resolvedDate:
-                segTemporal.isoDate ?? (inheritedPastContext ? inheritedDate : null),
+            resolvedDate: resolvedTxDate,
             sourceSegment: segment,
           ),
         );
@@ -712,12 +746,37 @@ class BrainDumpPipeline {
         continue;
       }
 
-      // Rencana pembelian atau tugas / jadwal
+      // Rencana pembelian atau tugas / jadwal (dukung rantai "besoknya lagi" & "siangnya/sorenya/malamnya")
       final TemporalResolution taskTemp = TemporalResolver.resolve(
         segment,
         now: now,
         context: TemporalContext.task,
       );
+      String? taskDateIso = taskTemp.isoDate;
+      final bool isNextDayChain = RegExp(
+        r'\b(?:besok\s*nya(?:\s+lagi)?|bsk\s*nya(?:\s+lagi)?|keesokan\s+harinya|hari\s+berikutnya)\b',
+      ).hasMatch(lower);
+      final bool isSameDayPeriodChain = RegExp(
+        r'\b(?:paginya|siangnya|sorenya|malamnya|malemnya)\b',
+      ).hasMatch(lower);
+      if (isNextDayChain && previousTaskDate != null) {
+        final DateTime nextDay = previousTaskDate.add(const Duration(days: 1));
+        taskDateIso =
+            '${nextDay.year.toString().padLeft(4, '0')}-'
+            '${nextDay.month.toString().padLeft(2, '0')}-'
+            '${nextDay.day.toString().padLeft(2, '0')}';
+      } else if (isSameDayPeriodChain &&
+          taskDateIso == null &&
+          previousTaskDate != null) {
+        taskDateIso =
+            '${previousTaskDate.year.toString().padLeft(4, '0')}-'
+            '${previousTaskDate.month.toString().padLeft(2, '0')}-'
+            '${previousTaskDate.day.toString().padLeft(2, '0')}';
+      }
+      if (taskDateIso != null) {
+        previousTaskDate = DateTime.tryParse(taskDateIso) ?? previousTaskDate;
+      }
+
       final bool isSchedule = RegExp(
         r'\b(?:rapat|meeting|kelas|kuliah|janji|pertemuan|seminar|presentasi)\b',
       ).hasMatch(lower);
@@ -731,7 +790,7 @@ class BrainDumpPipeline {
               ? BrainDumpItemType.schedule
               : BrainDumpItemType.task,
           title: segment,
-          resolvedDate: taskTemp.isoDate,
+          resolvedDate: taskDateIso,
           resolvedTime: taskTemp.hhmm,
           recurrence: taskTemp.recurrence,
           sourceSegment: segment,
@@ -746,20 +805,28 @@ class BrainDumpPipeline {
   /// kalimat bersyarat ("Kalau dosen masuk besok, ingetin aku bawa laptop"),
   /// maupun frasa koreksi ("Senin, eh Selasa aja deh").
   List<String> _splitMultiIntentSegments(String text) {
-    if (RegExp(r',\s*(?:eh|ralat|bukan)\b', caseSensitive: false)
-        .hasMatch(text)) {
+    // Jangan pecah frasa koreksi singkat ("Senin, eh Selasa aja deh"),
+    // tetapi TETAP pecah jika ada beberapa klausa ("makan 18rb, eh gak jadi beli boba 22rb, terus besok...").
+    final bool isShortSelfCorrection =
+        RegExp(r',\s*(?:eh|ralat|bukan)\b', caseSensitive: false)
+            .hasMatch(text) &&
+        !RegExp(
+          r'\b(?:gak\s+jadi|ga\s+jadi|nggak\s+jadi|tidak\s+jadi|batal|terus|trus|kemudian)\b',
+          caseSensitive: false,
+        ).hasMatch(text);
+    if (isShortSelfCorrection) {
       return <String>[text.trim()];
     }
     if (RegExp(r'^\s*(?:kalau|kalo|jika)\b', caseSensitive: false)
         .hasMatch(text)) {
       return <String>[text.trim()];
     }
-    return text
+    final List<String> raw = text
         .split(
           RegExp(
-            r'[;\n]+|(?<!\d)[.!?]\s+|(?<!\d),\s*(?:(?:sama|dan|terus|lalu|serta)\s+)?|'
-            r'\b(?:terus|kemudian|selanjutnya|habis\s+itu|setelah\s+itu|sekalian)\s+|'
-            r'\b(?:dan|serta|sama)\s+(?=(?:revisi|kirim|belajar|hubungi|beli|bayar|jajan|makan|minum|kopi|nasi|teh|ayam|bakso|mie|parkir|bensin|belanja|transfer|dapat|dapet|gaji|kumpul|kumpulkan|kerjain|kerjakan|tugas|quiz|kuis|rapat|meeting|ingetin|ingatkan|besok|lusa|hari\s+ini|malam\s+ini|nanti)\b)',
+            r'[;\n]+|(?<!\d)[.!?]\s+|(?<!\d),\s*(?:(?:sama|dan|terus|trus|trs|lalu|serta)\s+)?|'
+            r'\b(?:(?:dan|lalu|serta)\s+)?(?:terus|trus|trs|kemudian|selanjutnya|habis\s+itu|habis\s+tu|abis\s+itu|abis\s+tu|setelah\s+itu|sekalian)\b\s+|'
+            r'\b(?:dan|serta|sama)\s+(?=(?:(?:aku|saya|gue|gw|ku)\s+)?(?:(?:udah|sudah|dah|mau|lagi|baru|tadi)\s+)?(?:revisi|kirim|belajar|hubungi|beli|membeli|bayar|membayar|jajan|makan|minum|kopi|nasi|teh|ayam|bakso|mie|parkir|bensin|belanja|transfer|dapat|dapet|gaji|kumpul|kumpulkan|kerjain|kerjakan|tugas|quiz|kuis|rapat|meeting|ingetin|ingatkan|besok|lusa|hari\s+ini|malam\s+ini|nanti)\b)',
             caseSensitive: false,
           ),
         )
@@ -770,6 +837,134 @@ class BrainDumpPipeline {
         )
         .where((String s) => s.isNotEmpty)
         .toList();
+
+    // Gabungkan kembali segmen awalan yang HANYA berisi keterangan waktu
+    // (mis. "Besok, aku ada UAS" atau "Besok jam 8, aku ada UAS sampai jam 10")
+    // agar tidak menjadi item kosong/hantu tersendiri.
+    final List<String> merged = <String>[];
+    for (int i = 0; i < raw.length; i++) {
+      final String cur = raw[i];
+      if (i + 1 < raw.length && _isPureTemporalSegment(cur)) {
+        raw[i + 1] = '$cur ${raw[i + 1]}';
+        continue;
+      }
+      merged.add(cur);
+    }
+    return merged;
+  }
+
+  bool _isPureTemporalSegment(String segment) {
+    final String stripped = segment
+        .replaceAll(
+          RegExp(
+            r"\b(?:hari\s+)?(?:senin|selasa|rabu|kamis|jum'?at|sabtu|minggu|ahad)(?:\s+(?:depan|besok|ini|kemarin|kmrn|lalu))?\b",
+            caseSensitive: false,
+          ),
+          ' ',
+        )
+        .replaceAll(
+          RegExp(
+            r'\b(?:hari\s+ini|besok\s*nya(?:\s+lagi)?|besok|bsk|lusa|kemarin|kmrn|tadi|nanti|pagi|siang|sore|malam|malem|minggu\s+depan|akhir\s+pekan)\b',
+            caseSensitive: false,
+          ),
+          ' ',
+        )
+        .replaceAll(
+          RegExp(
+            r'\b(?:dari\s+)?(?:jam|pukul|pk\.?)\s*\d{1,2}(?:[:.]\d{2})?(?:\s*(?:sampai(?:\s+dengan)?|s\.?d\.?|s/d|hingga|-|–)\s*(?:(?:jam|pukul|pk\.?)\s*)?\d{1,2}(?:[:.]\d{2})?)?\b',
+            caseSensitive: false,
+          ),
+          ' ',
+        )
+        .replaceAll(
+          RegExp(
+            r"\b(?:(?:habis|abis|setelah|sebelum|ba'?da)\s+)?(?:subuh|dzuhur|zuhur|dhuhur|ashar|asar|maghrib|magrib|isya|isa)\b",
+            caseSensitive: false,
+          ),
+          ' ',
+        )
+        .replaceAll(RegExp(r'[^a-zA-Z0-9]+'), '')
+        .trim();
+    return stripped.isEmpty;
+  }
+
+  /// Melengkapi item yang terlewat oleh model ringan pada kalimat multi-item
+  /// (mis. model hanya menangkap 50k dan melewatkan 32000 di klausa kedua).
+  List<BrainDumpAction> _mergeMissingLocalActions({
+    required List<BrainDumpAction> aiActions,
+    required String input,
+    required DateTime now,
+  }) {
+    final List<String> segments = _splitMultiIntentSegments(input);
+    if (segments.length <= aiActions.length) {
+      return aiActions;
+    }
+
+    final List<BrainDumpAction> localActions = _parseLocally(input, now: now);
+    if (localActions.length <= aiActions.length) {
+      return aiActions;
+    }
+
+    final List<BrainDumpAction> merged = List<BrainDumpAction>.of(aiActions);
+    for (final BrainDumpAction loc in localActions) {
+      if (!loc.isReady) continue;
+      if (loc.entityType == 'transaction' &&
+          (loc.amount == null || loc.amount! <= 0)) {
+        continue;
+      }
+
+      final bool alreadyCovered = merged.any(
+        (BrainDumpAction existing) => _actionsOverlap(existing, loc),
+      );
+      if (!alreadyCovered) {
+        merged.add(loc);
+      }
+    }
+    return merged;
+  }
+
+  bool _actionsOverlap(BrainDumpAction a, BrainDumpAction b) {
+    if (a.entityType != b.entityType) return false;
+    final bool isTask = a.entityType == 'task';
+    final String cleanA = BrainDumpValidator.cleanTitle(
+      a.title,
+      isTask: isTask,
+    ).toLowerCase();
+    final String cleanB = BrainDumpValidator.cleanTitle(
+      b.title,
+      isTask: isTask,
+    ).toLowerCase();
+
+    if (!isTask) {
+      if (a.amount != null && b.amount != null) {
+        if (a.amount == b.amount) return true;
+        return cleanA == cleanB;
+      }
+    }
+    if (cleanA == cleanB) return true;
+    final Set<String> tokensA = _meaningfulTokens(cleanA);
+    final Set<String> tokensB = _meaningfulTokens(cleanB);
+    return tokensA.intersection(tokensB).isNotEmpty;
+  }
+
+  Set<String> _meaningfulTokens(String text) {
+    const Set<String> stop = <String>{
+      'dan',
+      'yang',
+      'untuk',
+      'dari',
+      'beli',
+      'membeli',
+      'bayar',
+      'tugas',
+      'pengeluaran',
+      'pemasukan',
+    };
+    return text
+        .toLowerCase()
+        .split(RegExp(r'[^a-z0-9]+'))
+        .where((String w) => w.length >= 3 && !stop.contains(w))
+        .toSet();
   }
 
   BrainDumpPipelineResult _finalizeResult({
